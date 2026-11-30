@@ -1,9 +1,6 @@
 -- =====================================================================
 --  PAINEL DO ADMIN — rode uma vez no Supabase → SQL Editor → Run
 --
---  ANTES de rodar: entre no site pelo menos uma vez com a conta ArthasEx
---  (o script usa o seu perfil para saber quem é o admin).
---
 --  Cria:
 --   - admins:     quem pode abrir o painel e mudar as coisas
 --   - controle:   votação aberta/encerrada + prazo (botões do painel)
@@ -99,8 +96,9 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 -- ---------- Você como admin ----------
+-- Pelo seu ID do Discord/Supabase (não pelo nick, que poderia ser imitado)
 insert into public.admins (user_id)
-select id from public.perfis where lower(nick) = 'arthasex'
+values ('dbd6c159-67ab-4a8a-9227-2ac25bc2997c')
 on conflict do nothing;
 
 -- Confira: deve aparecer UMA linha, com o seu nick.
