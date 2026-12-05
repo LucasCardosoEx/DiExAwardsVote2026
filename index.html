@@ -64,13 +64,21 @@
       name="twitter:image"
       content="https://lucascardosoex.github.io/DiExAwardsVote2026/img/og.jpg"
     />
-
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,700;6..96,900&family=Inter:wght@400;500;600;700&display=swap"
+      rel="preload"
+      href="fonts/bodoni-moda-latin-opsz-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
     />
-    <link rel="stylesheet" href="css/style.css?v=20261205a" />
+    <link
+      rel="preload"
+      href="fonts/inter-latin-400-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="css/style.css?v=20261205b" />
   </head>
   <body>
     <!-- Tela de carregamento (some sozinha quando o site termina de carregar) -->
@@ -88,8 +96,9 @@
         Carregando<span class="pontos"><i>.</i><i>.</i><i>.</i></span>
       </p>
       <p class="carr-frase"></p>
+      <div class="carr-barra" aria-hidden="true"><span></span></div>
     </div>
-    <script src="js/carregando.js?v=20261205a"></script>
+    <script src="js/carregando.js?v=20261205b"></script>
 
     <div class="faixa" id="faixa-encerrada" role="status" hidden></div>
 
@@ -259,7 +268,8 @@
 
     <!-- biblioteca do Supabase hospedada no próprio site (v2.45.4), sem depender de CDN -->
     <script src="js/vendor/supabase.js?v=2.45.4"></script>
-    <script src="js/config.js?v=20261205a"></script>
-    <script src="js/app.js?v=20261205a"></script>
+    <script src="js/config.js?v=20261205b"></script>
+    <script src="js/app.js?v=20261205b"></script>
+    <script src="js/extras.js?v=20261205b"></script>
   </body>
 </html>

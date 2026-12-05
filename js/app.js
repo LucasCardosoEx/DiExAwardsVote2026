@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261205a";
+const VERSAO = "20261205b";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -2230,6 +2230,17 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && versaoNova) atualizarAgora();
   else if (!document.hidden) conferirAtualizacao();
 });
+// Atualização ao vivo, em camadas (como no Amigo Oculto):
+// 1) tempo real do Supabase; 2) a cada 45 s com a aba aberta;
+// 3) ao voltar para a aba (o tempo real pode ter caído no segundo plano)
+setInterval(() => {
+  if (sb && !document.hidden) agendarRecarga();
+}, 45000);
+document.addEventListener("visibilitychange", () => {
+  if (sb && !document.hidden) agendarRecarga();
+});
+window.addEventListener("focus", () => sb && agendarRecarga());
+
 // tira o ?v= da barra de endereço depois de atualizar (link fica limpo)
 if (/[?&]v=/.test(location.search))
   history.replaceState(history.state, "", location.pathname + location.hash);
