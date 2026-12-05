@@ -4,6 +4,9 @@
 // =====================================================================
 "use strict";
 
+// Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
+const VERSAO = "20261205a";
+
 const CFG = window.DIEX_CONFIG;
 
 // Cada categoria ganha um "slug", que vira o endereço da página:
@@ -234,6 +237,8 @@ document.addEventListener("keydown", (e) => {
 const ICONE_DISCORD =
   '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.6 19.6 0 0 0-4.9 1.5C.6 9.1-.3 13.7.1 18.2a19.8 19.8 0 0 0 6 3l1.3-2.1a12.8 12.8 0 0 1-2-1l.5-.4a14 14 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.7 19.7 0 0 0 6-3c.5-5.2-.8-9.8-3.6-13.8ZM8.3 15.5c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm7.4 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg>';
 
+const URL_AMIGO_OCULTO = "https://lucascardosoex.github.io/amigo-oculto-diex/";
+
 let chaveConta = null;
 function renderConta() {
   const box = $("#me");
@@ -250,6 +255,16 @@ function renderConta() {
   if (chave === chaveConta) return;
   chaveConta = chave;
   box.replaceChildren();
+
+  // atalho para o site do Amigo Oculto (abre numa aba nova)
+  const ao = el("a", "botao-ao");
+  ao.href = URL_AMIGO_OCULTO;
+  ao.target = "_blank";
+  ao.rel = "noopener";
+  ao.title = "Amigo Oculto do DiEx";
+  ao.setAttribute("aria-label", "Abrir o Amigo Oculto do DiEx");
+  ao.append(el("span", null, "🎁"), el("span", "ao-txt", "Amigo Oculto"));
+  box.append(ao);
 
   if (!sb) return;
 
@@ -2172,3 +2187,49 @@ function desenharOnline(box, lista) {
     )
     .subscribe();
 })();
+
+// ---------------------------------------------------------------------
+//  Versão nova publicada? (para ninguém precisar dar Ctrl+F5)
+//  Lê o versao.json sem cache. Se mudou: com a aba em segundo plano,
+//  recarrega sozinho; com a pessoa usando, mostra um aviso com botão.
+// ---------------------------------------------------------------------
+let versaoNova = null;
+async function conferirAtualizacao() {
+  if (versaoNova) return;
+  try {
+    const r = await fetch(`versao.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) return;
+    const { versao } = await r.json();
+    if (!versao || versao === VERSAO) return;
+    versaoNova = String(versao).replace(/[^0-9a-z]/gi, "");
+    if (document.hidden) return atualizarAgora();
+    mostrarAvisoVersao();
+  } catch {
+    /* sem internet: tenta de novo depois */
+  }
+}
+function atualizarAgora() {
+  // o ?v= novo faz o navegador buscar a página nova, sem usar a guardada
+  location.replace(`${location.pathname}?v=${versaoNova}${location.hash}`);
+}
+function mostrarAvisoVersao() {
+  if ($("#aviso-versao")) return;
+  const a = el("div", "aviso-versao");
+  a.id = "aviso-versao";
+  a.setAttribute("role", "status");
+  const b = el("button", "botao", "Atualizar");
+  b.type = "button";
+  b.onclick = atualizarAgora;
+  a.append(el("span", null, "✨ Saiu uma versão nova do site."), b);
+  document.body.append(a);
+}
+// confere ao abrir, a cada 5 min e ao voltar para a aba
+conferirAtualizacao();
+setInterval(conferirAtualizacao, 5 * 60000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && versaoNova) atualizarAgora();
+  else if (!document.hidden) conferirAtualizacao();
+});
+// tira o ?v= da barra de endereço depois de atualizar (link fica limpo)
+if (/[?&]v=/.test(location.search))
+  history.replaceState(history.state, "", location.pathname + location.hash);
