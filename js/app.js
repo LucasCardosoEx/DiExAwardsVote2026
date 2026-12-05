@@ -293,7 +293,7 @@ function renderConta() {
   box.append(quem);
   box.append(linkResultados());
   if (souAdmin)
-    box.append(link(urlAdmin(), "botao ghost painel-link", "Painel"));
+    box.append(link(urlAdmin(), "botao ghost painel-link", "Admin"));
   box.append(sair);
 }
 
@@ -824,7 +824,7 @@ function render() {
     rota.tipo === "categoria"
       ? `${rota.cat.nome} · DiEx Awards`
       : tipo === "admin"
-        ? "Painel · DiEx Awards"
+        ? "Admin · DiEx Awards"
         : tipo === "resultados"
           ? "Resultados · DiEx Awards"
           : "The Game Awards DiEx Edition";
@@ -1230,7 +1230,7 @@ function viewAdmin() {
   const t = el("div");
   t.append(
     el("span", "adm-tag", "Só você vê esta página"),
-    el("h1", null, "Painel do Awards"),
+    el("h1", null, "Admin"),
   );
   cab.append(t, link(urlHome(), "botao ghost", "← Voltar ao site"));
 
