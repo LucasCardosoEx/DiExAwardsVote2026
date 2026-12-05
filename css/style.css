@@ -1716,10 +1716,12 @@ button.perigo {
   gap: 6px;
   padding: 20px;
   text-align: center;
-  background:
-    radial-gradient(620px 420px at 50% 40%, #e8b44c2e, transparent 70%),
-    radial-gradient(500px 360px at 80% 90%, #10233a, transparent 70%),
-    var(--bg);
+  background: radial-gradient(
+      620px 420px at 50% 40%,
+      #e8b44c2e,
+      transparent 70%
+    ),
+    radial-gradient(500px 360px at 80% 90%, #10233a, transparent 70%), var(--bg);
   transition: opacity 0.4s;
 }
 .carregamento.fim {
@@ -1733,7 +1735,9 @@ button.perigo {
   margin-bottom: 22px;
   border-radius: 18px;
   border: 3px solid var(--gold);
-  box-shadow: 0 0 0 6px #e8b44c22, 0 20px 50px #0008;
+  box-shadow:
+    0 0 0 6px #e8b44c22,
+    0 20px 50px #0008;
   overflow: hidden;
   background: var(--surface);
   animation: balanca-leve 2.6s ease-in-out infinite;
@@ -1746,7 +1750,9 @@ button.perigo {
   object-fit: contain; /* mostra o meme inteiro, com a legenda */
   opacity: 0;
   transform: scale(1.08) rotate(-2deg);
-  transition: opacity 0.45s, transform 0.9s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  transition:
+    opacity 0.45s,
+    transform 0.9s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 .carr-foto.entra {
   opacity: 1;
@@ -1803,6 +1809,61 @@ button.perigo {
   .carr-moldura,
   .pontos i {
     animation: none;
+  }
+}
+
+/* ---------- Botão de som ---------- */
+.botao-som {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+}
+
+/* ---------- Easter egg: troféu e chuva de memes ---------- */
+.hero-trofeu {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: 0;
+  width: 28%;
+  height: 75%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: default;
+}
+.hero-trofeu:focus {
+  outline: none;
+}
+.chuva-memes {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  overflow: hidden;
+  pointer-events: none;
+}
+.chuva-memes img {
+  position: absolute;
+  top: -200px;
+  height: auto;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0009;
+  animation-name: cai-meme;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.7, 1);
+  animation-fill-mode: forwards;
+}
+@keyframes cai-meme {
+  to {
+    transform: translateY(calc(100vh + 260px)) rotate(var(--giro));
+  }
+}
+@media (max-width: 720px) {
+  .hero-trofeu {
+    height: 0;
+    padding-bottom: 40%;
+    width: 30%;
   }
 }
 

@@ -234,6 +234,11 @@ document.addEventListener("keydown", (e) => {
 const ICONE_DISCORD =
   '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.6 19.6 0 0 0-4.9 1.5C.6 9.1-.3 13.7.1 18.2a19.8 19.8 0 0 0 6 3l1.3-2.1a12.8 12.8 0 0 1-2-1l.5-.4a14 14 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.7 19.7 0 0 0 6-3c.5-5.2-.8-9.8-3.6-13.8ZM8.3 15.5c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm7.4 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg>';
 
+const ICONE_SOM =
+  '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4ZM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6Z"/></svg>';
+const ICONE_MUDO =
+  '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm18.7 1.7-1.4-1.4L18 11.6l-2.3-2.3-1.4 1.4 2.3 2.3-2.3 2.3 1.4 1.4 2.3-2.3 2.3 2.3 1.4-1.4-2.3-2.3 2.3-2.3Z"/></svg>';
+
 let chaveConta = null;
 function renderConta() {
   const box = $("#me");
@@ -246,10 +251,19 @@ function renderConta() {
     p0 ? p0.nick + p0.avatar : "",
     votacaoAberta(),
     souAdmin,
+    mudo,
   ].join("|");
   if (chave === chaveConta) return;
   chaveConta = chave;
   box.replaceChildren();
+
+  const bMudo = el("button", "ghost botao-som");
+  bMudo.type = "button";
+  bMudo.setAttribute("aria-label", mudo ? "Ligar sons" : "Desligar sons");
+  bMudo.title = mudo ? "Ligar sons" : "Desligar sons";
+  bMudo.innerHTML = mudo ? ICONE_MUDO : ICONE_SOM;
+  bMudo.onclick = alternarMudo;
+  box.append(bMudo);
 
   if (!sb) return;
 
@@ -358,7 +372,12 @@ function viewHome() {
   hero.innerHTML =
     '<img class="hero-img" src="img/hero.jpg" alt="">' +
     "<h1>The Game Awards <em>DiEx Edition</em></h1>";
-  hero.append(faixaEvento());
+  const trofeu = el("button", "hero-trofeu");
+  trofeu.type = "button";
+  trofeu.tabIndex = -1;
+  trofeu.setAttribute("aria-hidden", "true");
+  trofeu.onclick = cliqueNoTrofeu;
+  hero.append(trofeu, faixaEvento());
   frag.append(hero);
 
   const sec = el("section", "todas-cats");
@@ -764,6 +783,7 @@ function render() {
   renderBarra(rota);
   renderRodape();
   renderFaixa();
+  conferirEncerramento();
 
   const app = $("#app");
   if (!app) return;
@@ -879,6 +899,40 @@ async function votar(cat, nom) {
 // ---------------------------------------------------------------------
 //  Comemoração: confete + fanfarra + mensagem
 // ---------------------------------------------------------------------
+// Sons dos momentos marcantes (audio/<nome>.mp3) + botão de mudo
+let mudo = false;
+try {
+  mudo = localStorage.getItem("awards_mudo") === "1";
+} catch {}
+const audios = {};
+function som(nome, volume = 0.7) {
+  if (mudo) return null;
+  try {
+    let a = audios[nome];
+    if (!a) {
+      a = audios[nome] = new Audio(`audio/${nome}.mp3`);
+      a.preload = "auto";
+    }
+    a.currentTime = 0;
+    a.volume = volume;
+    const p = a.play();
+    if (p) p.catch(() => {});
+    return a;
+  } catch {
+    return null;
+  }
+}
+function alternarMudo() {
+  mudo = !mudo;
+  try {
+    localStorage.setItem("awards_mudo", mudo ? "1" : "0");
+  } catch {}
+  if (mudo) Object.values(audios).forEach((a) => a.pause());
+  chaveConta = null;
+  renderConta();
+  toast(mudo ? "Sons desligados" : "Sons ligados");
+}
+
 // Som da comemoração (audio/comemoracao.mp3). Se não tocar, usa a fanfarra.
 let somComemoracao = null;
 function prepararSom() {
@@ -893,6 +947,7 @@ function prepararSom() {
 }
 
 function tocarSom() {
+  if (mudo) return;
   if (!somComemoracao) prepararSom();
   if (!somComemoracao) return tocarFanfarra();
   somComemoracao.currentTime = 0;
@@ -1099,13 +1154,25 @@ async function carregar() {
     sb.from("vencedores").select("categoria,indicado"),
   ]);
   controle = !c.error && c.data ? c.data : null;
+  const antes = vencedores;
   vencedores = {};
   if (!w.error && w.data)
     w.data.forEach((r) => (vencedores[r.categoria] = r.indicado));
 
+  // Um vencedor novo chegou ao vivo (não na primeira carga, nem quando
+  // vários aparecem juntos, como ao encerrar a votação)
+  if (jaCarregou) {
+    const novos = Object.keys(vencedores).filter(
+      (k) => vencedores[k] !== antes[k],
+    );
+    if (novos.length === 1) anunciarVencedor(novos[0]);
+  }
+  jaCarregou = true;
+
   agendarFechamento();
   render();
 }
+let jaCarregou = false;
 
 async function verificarAdmin() {
   souAdmin = false;
@@ -1501,7 +1568,9 @@ async function definirVencedor(cat, nom) {
     render();
     toast("Não deu para salvar o vencedor. Confira se o admin.sql foi rodado.");
     console.error(error);
+    return;
   }
+  if (!tirar) anunciarVencedor(cat);
 }
 
 function painelParticipantes(box) {
@@ -1678,16 +1747,8 @@ function soltarEasterEgg() {
   b.onclick = () => {
     if (!ativo) return;
     ativo = false;
-    let som = null;
-    try {
-      som = new Audio("audio/valve.mp3");
-      som.volume = 0.7;
-      som.play().catch(() => {});
-    } catch {
-      /* sem som */
-    }
     b.classList.add("pego");
-    mostrarEasterPopup(som);
+    mostrarEasterPopup(som("valve"));
     setTimeout(() => {
       b.remove();
       reagendar();
@@ -1883,6 +1944,93 @@ function atualizarResultados() {
     grade.append(card);
   }
   venc.append(grade);
+}
+
+// =====================================================================
+//  "E O VENCEDOR É…": tambor, revelação com confete e acertou/errou
+// =====================================================================
+let anunciando = null;
+function anunciarVencedor(catId) {
+  const c = CATS.find((x) => x.id === catId);
+  const vId = vencedores[catId];
+  const n = c && vId && c.indicados.find((x) => x.id === vId);
+  if (!n) return;
+  clearTimeout(anunciando);
+  som("tambor");
+  toast(`${c.nome}: e o vencedor é…`);
+  anunciando = setTimeout(() => {
+    som("revelar");
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      soltarConfete();
+    toast(`🏆 ${n.titulo} venceu ${c.nome}!`);
+    // quem votou nessa categoria descobre se acertou
+    const meu = meuVoto(catId);
+    if (!meu) return;
+    anunciando = setTimeout(() => {
+      if (meu === vId) {
+        som("zerou");
+        toast("Você acertou essa! ✓");
+      } else {
+        som("desistiu");
+        toast(`Errou essa. Seu voto: ${nomeIndicado(c, meu)}`, true);
+      }
+    }, 2200);
+  }, 1800);
+}
+
+// Som quando a votação fecha com a página aberta (pelo prazo ou pelo painel)
+let estavaAberta = null;
+function conferirEncerramento() {
+  if (!sb) return;
+  const aberta = votacaoAberta();
+  if (estavaAberta === true && !aberta) {
+    som("fase");
+    toast("Votações encerradas! Veja os resultados.");
+  }
+  estavaAberta = aberta;
+}
+
+// =====================================================================
+//  EASTER EGG 2: 5 cliques no troféu do banner = chuva de memes
+// =====================================================================
+const MEMES = Array.from(
+  { length: 9 },
+  (_, i) => `img/carregando/${i + 1}.webp`,
+);
+let cliquesTrofeu = [];
+function cliqueNoTrofeu() {
+  const agora = Date.now();
+  cliquesTrofeu = cliquesTrofeu.filter((t) => agora - t < 2500);
+  cliquesTrofeu.push(agora);
+  if (cliquesTrofeu.length >= 5) {
+    cliquesTrofeu = [];
+    chuvaDeMemes();
+  }
+}
+function chuvaDeMemes() {
+  if (document.querySelector(".chuva-memes")) return;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  som("revelar", 0.5);
+  const box = el("div", "chuva-memes");
+  box.setAttribute("aria-hidden", "true");
+  const total = innerWidth < 600 ? 14 : 26;
+  for (let i = 0; i < total; i++) {
+    const im = el("img");
+    im.src = MEMES[i % MEMES.length];
+    im.alt = "";
+    const tam = 70 + Math.random() * 90;
+    im.style.width = tam + "px";
+    im.style.left = Math.random() * 100 + "vw";
+    im.style.animationDelay = Math.random() * 1.6 + "s";
+    im.style.animationDuration = 2.6 + Math.random() * 1.8 + "s";
+    im.style.setProperty(
+      "--giro",
+      (Math.random() < 0.5 ? -1 : 1) * (200 + Math.random() * 400) + "deg",
+    );
+    box.append(im);
+  }
+  document.body.append(box);
+  setTimeout(() => box.remove(), 6500);
 }
 
 // ---------------------------------------------------------------------
