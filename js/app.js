@@ -1906,6 +1906,7 @@ function atualizarResultados() {
         : "Preencha supabaseUrl e supabaseAnonKey no arquivo js/config.js.",
       true,
     );
+    if (window.fimCarregamento) window.fimCarregamento();
     return;
   }
 
@@ -1925,6 +1926,7 @@ function atualizarResultados() {
   });
 
   await carregar();
+  if (window.fimCarregamento) window.fimCarregamento();
 
   sb.channel("diex-votos")
     .on(
