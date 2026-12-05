@@ -791,6 +791,17 @@ function render() {
   } else {
     chaveView = chave;
     refs = null;
+    paginaAtual =
+      tipo === "categoria"
+        ? rota.cat.nome
+        : tipo === "home"
+          ? "Página inicial"
+          : tipo === "resultados"
+            ? "Resultados"
+            : tipo === "admin"
+              ? "Admin"
+              : "Outra página";
+    avisarOnline();
     app.replaceChildren(
       tipo === "home"
         ? viewHome()
@@ -1206,6 +1217,7 @@ function viewAdmin() {
   cab.append(t, link(urlHome(), "botao ghost", "← Voltar ao site"));
 
   const kpis = el("div", "kpis");
+  const onlineBox = el("div", "online-box");
   const ctrl = el("div", "controle-box");
 
   const abas = el("div", "abas");
@@ -1230,9 +1242,10 @@ function viewAdmin() {
     paineis[k] = el("div", "painel");
   }
 
-  sec.append(cab, kpis, ctrl, abas, ...Object.values(paineis));
-  refs = { kpis, ctrl, abas, paineis };
+  sec.append(cab, onlineBox, kpis, ctrl, abas, ...Object.values(paineis));
+  refs = { kpis, ctrl, abas, paineis, onlineBox };
   atualizarAdmin();
+  acompanharOnline(onlineBox);
   return sec;
 }
 
@@ -2004,6 +2017,93 @@ function chuvaDeMemes() {
   setTimeout(() => box.remove(), 6500);
 }
 
+// =====================================================================
+//  QUEM ESTÁ ONLINE (tabela "online", só o admin lê — online.sql)
+// =====================================================================
+const ONLINE_INTERVALO = 30000; // cada pessoa avisa a cada 30 s
+const ONLINE_JANELA = 75000; // some da lista 75 s depois do último aviso
+let paginaAtual = "Página inicial";
+let onlineDesligado = false; // tabela não existe ainda: para de tentar
+let timerOnline;
+
+async function avisarOnline() {
+  clearTimeout(timerOnline);
+  if (!sb || !session || onlineDesligado) return;
+  if (!document.hidden) {
+    const { error } = await sb
+      .from("online")
+      .upsert(
+        { user_id: meuId(), pagina: paginaAtual },
+        { onConflict: "user_id" },
+      );
+    if (error && /online|relation|schema cache/i.test(error.message || "")) {
+      onlineDesligado = true;
+      return;
+    }
+  }
+  timerOnline = setTimeout(avisarOnline, ONLINE_INTERVALO);
+}
+// voltou para a aba: avisa na hora
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) avisarOnline();
+});
+
+// Na tela de Admin: atualiza a lista a cada 10 s enquanto ela estiver aberta
+function acompanharOnline(box) {
+  const tick = async () => {
+    if (!box.isConnected) return;
+    const desde = new Date(Date.now() - ONLINE_JANELA).toISOString();
+    const { data, error } = await sb
+      .from("online")
+      .select("user_id,pagina,visto_em")
+      .gte("visto_em", desde)
+      .order("visto_em", { ascending: false });
+    desenharOnline(box, error ? null : data || []);
+    setTimeout(tick, 10000);
+  };
+  desenharOnline(box, []);
+  setTimeout(tick, 0); // espera a tela de Admin entrar na página
+}
+
+function desenharOnline(box, lista) {
+  box.replaceChildren();
+  const cab = el("div", "online-cab");
+  const ponto = el("span", "online-ponto");
+  cab.append(
+    ponto,
+    el("b", null, "Online agora"),
+    el("span", "hint", lista ? String(lista.length) : "—"),
+  );
+  box.append(cab);
+  if (!lista) {
+    box.append(
+      el(
+        "span",
+        "hint",
+        "Rode o online.sql no Supabase para ver quem está no site.",
+      ),
+    );
+    return;
+  }
+  if (!lista.length) {
+    box.append(el("span", "hint", "Ninguém logado no site agora."));
+    return;
+  }
+  const fila = el("div", "online-lista");
+  for (const r of lista) {
+    const p = perfis[r.user_id] || { nick: "Alguém" };
+    const item = el("div", "online-item");
+    const av = avatar(p);
+    av.classList.add("on");
+    const tx = el("div");
+    tx.append(el("b", null, p.nick), el("small", null, r.pagina || ""));
+    item.append(av, tx);
+    item.title = `${p.nick} · ${r.pagina}`;
+    fila.append(item);
+  }
+  box.append(fila);
+}
+
 // ---------------------------------------------------------------------
 //  Início
 // ---------------------------------------------------------------------
@@ -2035,6 +2135,7 @@ function chuvaDeMemes() {
   if (session) await salvarPerfil();
   render();
   verificarAdmin();
+  avisarOnline();
 
   sb.auth.onAuthStateChange(async (_evento, s) => {
     const mudou = (s && s.user.id) !== meuId();
@@ -2042,6 +2143,7 @@ function chuvaDeMemes() {
     if (s && mudou) await salvarPerfil();
     if (mudou) verificarAdmin();
     render();
+    if (mudou) avisarOnline();
   });
 
   await carregar();

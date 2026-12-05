@@ -1858,6 +1858,81 @@ button.perigo {
   }
 }
 
+/* ---------- Online agora (Admin) ---------- */
+.online-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.online-cab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.online-ponto {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #3fb950;
+  box-shadow: 0 0 0 0 #3fb95099;
+  animation: pulso-on 2s infinite;
+}
+@keyframes pulso-on {
+  70% {
+    box-shadow: 0 0 0 8px #3fb95000;
+  }
+  100% {
+    box-shadow: 0 0 0 0 #3fb95000;
+  }
+}
+.online-lista {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.online-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  max-width: 260px;
+}
+.online-item .av.on {
+  box-shadow: 0 0 0 2px #3fb950;
+}
+.online-item div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+.online-item b {
+  font-size: 13px;
+}
+.online-item small,
+.online-item b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.online-item small {
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .online-ponto {
+    animation: none;
+  }
+}
+
 /* ---------- Celular ---------- */
 @media (max-width: 600px) {
   /* uma coluna só: não precisa reservar as 2 linhas */
