@@ -1812,15 +1812,6 @@ button.perigo {
   }
 }
 
-/* ---------- Botão de som ---------- */
-.botao-som {
-  display: inline-grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  padding: 0;
-}
-
 /* ---------- Easter egg: troféu e chuva de memes ---------- */
 .hero-trofeu {
   position: absolute;

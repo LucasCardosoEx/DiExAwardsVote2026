@@ -234,11 +234,6 @@ document.addEventListener("keydown", (e) => {
 const ICONE_DISCORD =
   '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.6 19.6 0 0 0-4.9 1.5C.6 9.1-.3 13.7.1 18.2a19.8 19.8 0 0 0 6 3l1.3-2.1a12.8 12.8 0 0 1-2-1l.5-.4a14 14 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.7 19.7 0 0 0 6-3c.5-5.2-.8-9.8-3.6-13.8ZM8.3 15.5c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm7.4 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg>';
 
-const ICONE_SOM =
-  '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4ZM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6Z"/></svg>';
-const ICONE_MUDO =
-  '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm18.7 1.7-1.4-1.4L18 11.6l-2.3-2.3-1.4 1.4 2.3 2.3-2.3 2.3 1.4 1.4 2.3-2.3 2.3 2.3 1.4-1.4-2.3-2.3 2.3-2.3Z"/></svg>';
-
 let chaveConta = null;
 function renderConta() {
   const box = $("#me");
@@ -251,19 +246,10 @@ function renderConta() {
     p0 ? p0.nick + p0.avatar : "",
     votacaoAberta(),
     souAdmin,
-    mudo,
   ].join("|");
   if (chave === chaveConta) return;
   chaveConta = chave;
   box.replaceChildren();
-
-  const bMudo = el("button", "ghost botao-som");
-  bMudo.type = "button";
-  bMudo.setAttribute("aria-label", mudo ? "Ligar sons" : "Desligar sons");
-  bMudo.title = mudo ? "Ligar sons" : "Desligar sons";
-  bMudo.innerHTML = mudo ? ICONE_MUDO : ICONE_SOM;
-  bMudo.onclick = alternarMudo;
-  box.append(bMudo);
 
   if (!sb) return;
 
@@ -899,14 +885,10 @@ async function votar(cat, nom) {
 // ---------------------------------------------------------------------
 //  Comemoração: confete + fanfarra + mensagem
 // ---------------------------------------------------------------------
-// Sons dos momentos marcantes (audio/<nome>.mp3) + botão de mudo
-let mudo = false;
-try {
-  mudo = localStorage.getItem("awards_mudo") === "1";
-} catch {}
+// Sons dos momentos marcantes (audio/<nome>.mp3), em volume baixo
+const VOLUME = 0.3;
 const audios = {};
-function som(nome, volume = 0.7) {
-  if (mudo) return null;
+function som(nome, volume = VOLUME) {
   try {
     let a = audios[nome];
     if (!a) {
@@ -922,16 +904,6 @@ function som(nome, volume = 0.7) {
     return null;
   }
 }
-function alternarMudo() {
-  mudo = !mudo;
-  try {
-    localStorage.setItem("awards_mudo", mudo ? "1" : "0");
-  } catch {}
-  if (mudo) Object.values(audios).forEach((a) => a.pause());
-  chaveConta = null;
-  renderConta();
-  toast(mudo ? "Sons desligados" : "Sons ligados");
-}
 
 // Som da comemoração (audio/comemoracao.mp3). Se não tocar, usa a fanfarra.
 let somComemoracao = null;
@@ -940,14 +912,13 @@ function prepararSom() {
   try {
     somComemoracao = new Audio("audio/comemoracao.mp3");
     somComemoracao.preload = "auto";
-    somComemoracao.volume = 0.6;
+    somComemoracao.volume = VOLUME;
   } catch {
     somComemoracao = null;
   }
 }
 
 function tocarSom() {
-  if (mudo) return;
   if (!somComemoracao) prepararSom();
   if (!somComemoracao) return tocarFanfarra();
   somComemoracao.currentTime = 0;
@@ -967,7 +938,7 @@ function tocarFanfarra() {
     if (!Ctx) return;
     const ctx = new Ctx();
     const geral = ctx.createGain();
-    geral.gain.value = 0.18;
+    geral.gain.value = 0.09;
     geral.connect(ctx.destination);
 
     // [frequência, início (s), duração (s)]
@@ -2010,7 +1981,7 @@ function cliqueNoTrofeu() {
 function chuvaDeMemes() {
   if (document.querySelector(".chuva-memes")) return;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  som("revelar", 0.5);
+  som("revelar", 0.2);
   const box = el("div", "chuva-memes");
   box.setAttribute("aria-hidden", "true");
   const total = innerWidth < 600 ? 14 : 26;
