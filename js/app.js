@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206b";
+const VERSAO = "20261206c";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -2278,50 +2278,33 @@ function atualizarBingo() {
   r.aviso.textContent =
     "O BinGEx ainda não está ativo. Rode o bingo.sql no Supabase.";
 
-  // cartela
+  // cartela: só refaz a casa que mudou (sem piscar a cada atualização)
   r.cartela.classList.toggle("admin", admin);
-  r.cartela.replaceChildren(
-    ...g.map((b, i) => {
-      if (!b) {
-        const c = el("div", "casa vazia");
-        c.append(el("span", null, "aguardando sugestão"));
-        return c;
-      }
-      const c = el(
-        admin ? "button" : "div",
-        "casa" + (b.marcada ? " marcada" : ""),
-      );
-      const autor = (perfis[b.autor] && perfis[b.autor].nick) || "alguém";
-      c.title = `Sugerido por ${autor}`;
-      c.append(el("span", null, b.texto));
-      if (admin) {
-        c.type = "button";
-        c.setAttribute("aria-pressed", String(!!b.marcada));
-        c.onclick = () => bingoAtualizarItem(b, { marcada: !b.marcada });
-        const tirar = el("span", "casa-tirar", "↩");
-        tirar.title = "Tirar da cartela (volta para as sugestões)";
-        tirar.setAttribute("role", "button");
-        tirar.onclick = (e) => {
-          e.stopPropagation();
-          bingoAtualizarItem(b, {
-            status: "pendente",
-            posicao: null,
-            marcada: false,
-          });
-        };
-        c.append(tirar);
-      }
-      return c;
-    }),
-  );
+  g.forEach((b, i) => {
+    const autor = b
+      ? (perfis[b.autor] && perfis[b.autor].nick) || "alguém"
+      : "";
+    const chave = b
+      ? [b.id, b.texto, b.marcada, autor, admin].join("|")
+      : "vazia";
+    const atual = r.cartela.children[i];
+    if (atual && atual.dataset.k === chave) return;
+    const c = casaBingo(b, autor, admin);
+    c.dataset.k = chave;
+    if (atual) atual.replaceWith(c);
+    else r.cartela.append(c);
+  });
 
   // riscos das linhas fechadas
   const fechadas = bingoFechadas(g);
-  r.riscos.replaceChildren();
+  const chaveRiscos = fechadas.map((L) => L.join("-")).join(",");
+  const refazRiscos = r.riscos.dataset.k !== chaveRiscos;
+  r.riscos.dataset.k = chaveRiscos;
+  if (refazRiscos) r.riscos.replaceChildren();
   const cx = (i) => (i % 5) * 20 + 10;
   const cy = (i) => Math.floor(i / 5) * 20 + 10;
   const ext = (p, q) => p + (p - q) * 0.09;
-  for (const L of fechadas) {
+  for (const L of refazRiscos ? fechadas : []) {
     const a = L[0];
     const z = L[4];
     for (const [cls, j] of [
@@ -2375,15 +2358,56 @@ function atualizarBingo() {
   const pendentes = bingo.filter((b) => b.status === "pendente");
   const recusadas = bingo.filter((b) => b.status === "recusada").reverse();
   r.subPend.textContent = `Aguardando o admin (${pendentes.length})`;
-  r.pend.replaceChildren(
-    ...pendentes.map((b) => itemSugestao(b, admin, ocupadas)),
-  );
-  if (!pendentes.length)
-    r.pend.append(el("p", "hint", "Nenhuma sugestão esperando."));
   r.subRec.hidden = !recusadas.length;
-  r.rec.replaceChildren(
-    ...recusadas.map((b) => itemSugestao(b, admin, ocupadas)),
+  const nick = (b) => (perfis[b.autor] && perfis[b.autor].nick) || "";
+  const chaveLista = (l) =>
+    admin + "|" + l.map((b) => b.id + nick(b)).join(",");
+  if (r.pend.dataset.k !== chaveLista(pendentes)) {
+    r.pend.dataset.k = chaveLista(pendentes);
+    r.pend.replaceChildren(
+      ...pendentes.map((b) => itemSugestao(b, admin, ocupadas)),
+    );
+    if (!pendentes.length)
+      r.pend.append(el("p", "hint", "Nenhuma sugestão esperando."));
+  }
+  if (r.rec.dataset.k !== chaveLista(recusadas)) {
+    r.rec.dataset.k = chaveLista(recusadas);
+    r.rec.replaceChildren(
+      ...recusadas.map((b) => itemSugestao(b, admin, ocupadas)),
+    );
+  }
+}
+
+function casaBingo(b, autor, admin) {
+  if (!b) {
+    const c = el("div", "casa vazia");
+    c.append(el("span", null, "aguardando sugestão"));
+    return c;
+  }
+  const c = el(
+    admin ? "button" : "div",
+    "casa" + (b.marcada ? " marcada" : ""),
   );
+  c.title = `Sugerido por ${autor}`;
+  c.append(el("span", null, b.texto));
+  if (admin) {
+    c.type = "button";
+    c.setAttribute("aria-pressed", String(!!b.marcada));
+    c.onclick = () => bingoAtualizarItem(b, { marcada: !b.marcada });
+    const tirar = el("span", "casa-tirar", "↩");
+    tirar.title = "Tirar da cartela (volta para as sugestões)";
+    tirar.setAttribute("role", "button");
+    tirar.onclick = (e) => {
+      e.stopPropagation();
+      bingoAtualizarItem(b, {
+        status: "pendente",
+        posicao: null,
+        marcada: false,
+      });
+    };
+    c.append(tirar);
+  }
+  return c;
 }
 
 function itemSugestao(b, admin, ocupadas) {
