@@ -1,0 +1,524 @@
+-- =====================================================================
+--  DiEx Awards → avisos no Discord (webhook)
+--
+--  O que faz:
+--   • Anuncia no canal cada vencedor que você define no Admin
+--     (quem acertou, mais votado no DiEx e placar de acertos)
+--   • Lembrete todo dia ao meio-dia: dias que faltam e quem ainda não votou em tudo
+--   • Aviso de "última hora" 1h antes da votação fechar
+--
+--  Pode rodar de novo quantas vezes quiser (não apaga nada).
+--
+--  O LINK DO WEBHOOK NÃO FICA NESTE ARQUIVO. Depois de rodar este SQL,
+--  rode SEPARADO, numa query nova (e não salve essa query):
+--
+--    select vault.create_secret('COLE_O_LINK_DO_WEBHOOK_AQUI', 'diex_discord_webhook');
+--
+--  Para trocar o link depois:
+--    select vault.update_secret(
+--      (select id from vault.secrets where name = 'diex_discord_webhook'),
+--      'NOVO_LINK');
+--
+--  Testar (manda uma mensagem de teste no canal):
+--    select diex_bot.testar();
+--
+--  Desligar tudo sem apagar:   update diex_bot.ajustes set ligado = false;
+--  Religar:                    update diex_bot.ajustes set ligado = true;
+-- =====================================================================
+
+create extension if not exists pg_net with schema extensions;
+create extension if not exists pg_cron with schema pg_catalog;
+
+-- schema privado: não aparece na API do site e ninguém de fora consegue chamar
+create schema if not exists diex_bot;
+revoke all on schema diex_bot from public;
+do $$ begin
+  revoke all on schema diex_bot from anon, authenticated;
+exception when undefined_object then null; end $$;
+
+create table if not exists diex_bot.ajustes (
+  id            int primary key default 1 check (id = 1),
+  site          text not null,
+  evento_inicio timestamptz not null,
+  ligado        boolean not null default true
+);
+insert into diex_bot.ajustes (id, site, evento_inicio)
+values (1, 'https://lucascardosoex.github.io/DiExAwardsVote2026/', '2026-12-10T21:30:00-03:00')
+on conflict (id) do update set site = excluded.site, evento_inicio = excluded.evento_inicio;
+
+-- nomes bonitos das categorias e indicados (copiados do config.js)
+create table if not exists diex_bot.categorias (
+  id    text primary key,
+  nome  text not null,
+  ordem int not null
+);
+create table if not exists diex_bot.indicados (
+  categoria text not null,
+  indicado  text not null,
+  titulo    text not null,
+  imagem    text,
+  primary key (categoria, indicado)
+);
+delete from diex_bot.categorias;
+delete from diex_bot.indicados;
+insert into diex_bot.categorias (id, nome, ordem) values
+  ('goty', 'Jogo do Ano', 1),
+  ('direcao', 'Melhor Direção', 2),
+  ('narrativa', 'Melhor Narrativa', 3),
+  ('arte', 'Melhor Direção de Arte', 4),
+  ('trilha', 'Melhor Trilha Sonora e Música', 5),
+  ('audio', 'Melhor Design de Áudio', 6),
+  ('performance', 'Melhor Performance', 7),
+  ('impacto', 'Jogos de Impacto', 8),
+  ('acessibilidade', 'Inovação em Acessibilidade', 9),
+  ('continuo', 'Melhor Jogo Contínuo', 10),
+  ('comunidade', 'Melhor Suporte à Comunidade', 11),
+  ('independente', 'Melhor Jogo Independente', 12),
+  ('indie-estreia', 'Melhor Jogo Independente de Estreia', 13),
+  ('mobile', 'Melhor Jogo Mobile', 14),
+  ('vr-ar', 'Melhor Jogo VR / AR', 15),
+  ('acao', 'Melhor Jogo de Ação', 16),
+  ('acao-aventura', 'Melhor Jogo de Ação / Aventura', 17),
+  ('rpg', 'Melhor RPG', 18),
+  ('luta', 'Melhor Jogo de Luta', 19),
+  ('familia', 'Melhor Jogo para a Família', 20),
+  ('simulacao', 'Melhor Jogo de Simulação / Estratégia', 21),
+  ('esportes-corrida', 'Melhor Jogo de Esportes / Corrida', 22),
+  ('multiplayer', 'Melhor Jogo Multiplayer', 23),
+  ('adaptacao', 'Melhor Adaptação', 24),
+  ('criacao-usuario', 'Melhor Criação de Usuário', 25),
+  ('criador', 'Criador de Conteúdo do Ano', 26),
+  ('atleta', 'Melhor Atleta de Esports', 27),
+  ('jogo-esports', 'Melhor Jogo de Esports', 28),
+  ('esports', 'Melhor Time de Esports', 29),
+  ('aguardado', 'Jogo Mais Aguardado', 30);
+insert into diex_bot.indicados (categoria, indicado, titulo, imagem) values
+  ('goty', '007-first-light', '007 First Light', 'img/007-first-light.webp'),
+  ('goty', 'control-resonant', 'Control Resonant', 'img/control-resonant.webp'),
+  ('goty', 'gta6', 'Grand Theft Auto VI', 'img/gta6.webp'),
+  ('goty', 'phantom-blade-zero', 'Phantom Blade Zero', 'img/phantom-blade-zero.webp'),
+  ('goty', 're-requiem', 'Resident Evil Requiem', 'img/re-requiem.webp'),
+  ('goty', 'zelda-oot', 'The Legend of Zelda: Ocarina of Time', 'img/zelda-oot.webp'),
+  ('direcao', 'control-resonant', 'Control Resonant', 'img/control-resonant.webp'),
+  ('direcao', 'gta6', 'Grand Theft Auto VI', 'img/gta6.webp'),
+  ('direcao', 'phantom-blade-zero', 'Phantom Blade Zero', 'img/phantom-blade-zero.webp'),
+  ('direcao', 'pragmata', 'Pragmata', 'img/pragmata.webp'),
+  ('direcao', 're-requiem', 'Resident Evil Requiem', 'img/re-requiem.webp'),
+  ('narrativa', '007-first-light', '007 First Light', 'img/007-first-light.webp'),
+  ('narrativa', 'control-resonant', 'Control Resonant', 'img/control-resonant.webp'),
+  ('narrativa', 'gta6', 'Grand Theft Auto VI', 'img/gta6.webp'),
+  ('narrativa', 're-requiem', 'Resident Evil Requiem', 'img/re-requiem.webp'),
+  ('narrativa', 'blood-of-dawnwalker', 'The Blood of Dawnwalker', 'img/blood-of-dawnwalker.webp'),
+  ('arte', 'control-resonant', 'Control Resonant', 'img/control-resonant.webp'),
+  ('arte', 'gta6', 'Grand Theft Auto VI', 'img/gta6.webp'),
+  ('arte', 'mouse-pi-for-hire', 'Mouse: P.I. for Hire', 'img/mouse-pi-for-hire.webp'),
+  ('arte', 'phantom-blade-zero', 'Phantom Blade Zero', 'img/phantom-blade-zero.webp'),
+  ('arte', 'zelda-oot', 'The Legend of Zelda: Ocarina of Time', 'img/zelda-oot.webp'),
+  ('trilha', 'ace-combat-8', 'Ace Combat 8: Wings of Theve', 'img/ace-combat-8.webp'),
+  ('trilha', 'gta6', 'Grand Theft Auto VI', 'img/gta6.webp'),
+  ('trilha', 'mixtape', 'Mixtape', 'img/mixtape.webp'),
+  ('trilha', 'phantom-blade-zero', 'Phantom Blade Zero', 'img/phantom-blade-zero.webp'),
+  ('trilha', 'zelda-oot', 'The Legend of Zelda: Ocarina of Time', 'img/zelda-oot.webp'),
+  ('audio', 'ace-combat-8', 'Ace Combat 8: Wings of Theve', 'img/ace-combat-8.webp'),
+  ('audio', 'control-resonant', 'Control Resonant', 'img/control-resonant.webp'),
+  ('audio', 'gta6', 'Grand Theft Auto VI', 'img/gta6.webp'),
+  ('audio', 're-requiem', 'Resident Evil Requiem', 'img/re-requiem.webp'),
+  ('audio', 'star-wars-galactic-racer', 'Star Wars: Galactic Racer', 'img/star-wars-galactic-racer.webp'),
+  ('performance', 'angela-santalbano', 'Angela Sant''Albano', 'img/angela-santalbano.webp'),
+  ('performance', 'liam-mcintyre', 'Liam McIntyre', 'img/liam-mcintyre.webp'),
+  ('performance', 'manni-perez', 'Manni L. Perez', 'img/manni-perez.webp'),
+  ('performance', 'patrick-gibson', 'Patrick Gibson', 'img/patrick-gibson.webp'),
+  ('performance', 'rahul-kohli', 'Rahul Kohli', 'img/rahul-kohli.webp'),
+  ('impacto', 'big-walk', 'Big Walk', 'img/big-walk.webp'),
+  ('impacto', 'cairn', 'Cairn', 'img/cairn.webp'),
+  ('impacto', 'forever-ago', 'Forever Ago', 'img/forever-ago.webp'),
+  ('impacto', 'lis-reunion', 'Life is Strange: Reunion', 'img/lis-reunion.webp'),
+  ('impacto', 'lilys-world-xd', 'Lily''s World XD', 'img/lilys-world-xd.webp'),
+  ('impacto', 'mixtape', 'Mixtape', 'img/mixtape.webp'),
+  ('acessibilidade', 'ac-black-flag-resynced', 'Assassin''s Creed Black Flag Resynced', 'img/ac-black-flag-resynced.webp'),
+  ('acessibilidade', 'forza-horizon-6', 'Forza Horizon 6', 'img/forza-horizon-6.webp'),
+  ('acessibilidade', 'gears-e-day', 'Gears of War: E-Day', 'img/gears-e-day.webp'),
+  ('acessibilidade', 'wolverine', 'Marvel''s Wolverine', 'img/wolverine.webp'),
+  ('acessibilidade', 'rhythm-heaven-groove', 'Rhythm Heaven Groove', 'img/rhythm-heaven-groove.webp'),
+  ('continuo', 'arc-raiders', 'Arc Raiders', 'img/arc-raiders.webp'),
+  ('continuo', 'ffxiv', 'Final Fantasy XIV', 'img/ffxiv.webp'),
+  ('continuo', 'fortnite', 'Fortnite', 'img/fortnite.webp'),
+  ('continuo', 'no-mans-sky', 'No Man''s Sky', 'img/no-mans-sky.webp'),
+  ('continuo', 'witcher-3', 'The Witcher 3: Wild Hunt', 'img/witcher-3.webp'),
+  ('comunidade', 'crimson-desert', 'Crimson Desert', 'img/crimson-desert.webp'),
+  ('comunidade', 'helldivers-2', 'Helldivers 2', 'img/helldivers-2.webp'),
+  ('comunidade', 'no-mans-sky', 'No Man''s Sky', 'img/no-mans-sky.webp'),
+  ('comunidade', 'witcher-3', 'The Witcher 3: Wild Hunt', 'img/witcher-3.webp'),
+  ('comunidade', 'warframe', 'Warframe', 'img/warframe.webp'),
+  ('independente', 'big-walk', 'Big Walk', 'img/big-walk.webp'),
+  ('independente', 'cairn', 'Cairn', 'img/cairn.webp'),
+  ('independente', 'denshattack', 'Denshattack!', 'img/denshattack.webp'),
+  ('independente', 'mewgenics', 'Mewgenics', 'img/mewgenics.webp'),
+  ('independente', 'mina-the-hollower', 'Mina the Hollower', 'img/mina-the-hollower.webp'),
+  ('indie-estreia', 'dressmaker', 'Dressmaker', 'img/dressmaker.webp'),
+  ('indie-estreia', 'esoteric-ebb', 'Esoteric Ebb', 'img/esoteric-ebb.webp'),
+  ('indie-estreia', 'orbitals', 'Orbitals', 'img/orbitals.webp'),
+  ('indie-estreia', 'replaced', 'Replaced', 'img/replaced.webp'),
+  ('indie-estreia', 'silver-pines', 'Silver Pines', 'img/silver-pines.webp'),
+  ('mobile', 'arknights-endfield', 'Arknights: Endfield', 'img/arknights-endfield.webp'),
+  ('mobile', 'mh-outlanders', 'Monster Hunter Outlanders', 'img/mh-outlanders.webp'),
+  ('mobile', 'neverness-to-everness', 'Neverness to Everness', 'img/neverness-to-everness.webp'),
+  ('mobile', 'pokemon-champions', 'Pokémon Champions', 'img/pokemon-champions.webp'),
+  ('mobile', 'where-winds-meet', 'Where Winds Meet', 'img/where-winds-meet.webp'),
+  ('vr-ar', 'forefront', 'Forefront', 'img/forefront.webp'),
+  ('vr-ar', 'into-the-radius-2', 'Into the Radius 2', 'img/into-the-radius-2.webp'),
+  ('vr-ar', 'little-nightmares-vr', 'Little Nightmares VR: Altered Echoes', 'img/little-nightmares-vr.webp'),
+  ('vr-ar', 'tmnt-empire-city', 'Teenage Mutant Ninja Turtles: Empire City', 'img/tmnt-empire-city.webp'),
+  ('vr-ar', 'thief-vr', 'Thief VR: Legacy of Shadow', 'img/thief-vr.webp'),
+  ('acao', 'ace-combat-8', 'Ace Combat 8: Wings of Theve', 'img/ace-combat-8.webp'),
+  ('acao', 'gears-e-day', 'Gears of War: E-Day', 'img/gears-e-day.webp'),
+  ('acao', 'onimusha', 'Onimusha: Way of the Sword', 'img/onimusha.webp'),
+  ('acao', 'phantom-blade-zero', 'Phantom Blade Zero', 'img/phantom-blade-zero.webp'),
+  ('acao', 'saros', 'Saros', 'img/saros.webp'),
+  ('acao-aventura', '007-first-light', '007 First Light', 'img/007-first-light.webp'),
+  ('acao-aventura', 'control-resonant', 'Control Resonant', 'img/control-resonant.webp'),
+  ('acao-aventura', 'gta6', 'Grand Theft Auto VI', 'img/gta6.webp'),
+  ('acao-aventura', 'pragmata', 'Pragmata', 'img/pragmata.webp'),
+  ('acao-aventura', 're-requiem', 'Resident Evil Requiem', 'img/re-requiem.webp'),
+  ('acao-aventura', 'zelda-oot', 'The Legend of Zelda: Ocarina of Time', 'img/zelda-oot.webp'),
+  ('rpg', 'ff-resonance', 'Final Fantasy Resonance', 'img/ff-resonance.webp'),
+  ('rpg', 'fire-emblem-fortunes-weave', 'Fire Emblem Fortune''s Weave', 'img/fire-emblem-fortunes-weave.webp'),
+  ('rpg', 'mh-stories-3', 'Monster Hunter Stories 3: Twisted Reflection', 'img/mh-stories-3.webp'),
+  ('rpg', 'blood-of-dawnwalker', 'The Blood of Dawnwalker', 'img/blood-of-dawnwalker.webp'),
+  ('rpg', 'trails-in-the-sky-2nd', 'Trails in the Sky 2nd Chapter', 'img/trails-in-the-sky-2nd.webp'),
+  ('luta', '2xko', '2XKO', 'img/2xko.webp'),
+  ('luta', 'avatar-fighting', 'Avatar Legends: The Fighting Game', 'img/avatar-fighting.webp'),
+  ('luta', 'invincible-vs', 'Invincible VS', 'img/invincible-vs.webp'),
+  ('luta', 'marvel-tokon', 'Marvel Tōkon: Fighting Souls', 'img/marvel-tokon.webp'),
+  ('luta', 'mha-alls-justice', 'My Hero Academia: All''s Justice', 'img/mha-alls-justice.webp'),
+  ('familia', 'big-walk', 'Big Walk', 'img/big-walk.webp'),
+  ('familia', 'lego-batman', 'LEGO Batman: Legacy of the Dark Knight', 'img/lego-batman.webp'),
+  ('familia', 'switch-sports-resort', 'Nintendo Switch Sports Resort', 'img/switch-sports-resort.webp'),
+  ('familia', 'pokemon-pokopia', 'Pokémon Pokopia', 'img/pokemon-pokopia.webp'),
+  ('familia', 'yoshi-mysterious-book', 'Yoshi and the Mysterious Book', 'img/yoshi-mysterious-book.webp'),
+  ('simulacao', 'mewgenics', 'Mewgenics', 'img/mewgenics.webp'),
+  ('simulacao', 'planet-zoo-2', 'Planet Zoo 2', 'img/planet-zoo-2.webp'),
+  ('simulacao', 'pokemon-pokopia', 'Pokémon Pokopia', 'img/pokemon-pokopia.webp'),
+  ('simulacao', 'slay-the-spire-2', 'Slay the Spire 2', 'img/slay-the-spire-2.webp'),
+  ('simulacao', 'star-wars-zero-company', 'Star Wars Zero Company', 'img/star-wars-zero-company.webp'),
+  ('esportes-corrida', 'ea-fc-27', 'EA Sports FC 27', 'img/ea-fc-27.webp'),
+  ('esportes-corrida', 'forza-horizon-6', 'Forza Horizon 6', 'img/forza-horizon-6.webp'),
+  ('esportes-corrida', 'switch-sports-resort', 'Nintendo Switch Sports Resort', 'img/switch-sports-resort.webp'),
+  ('esportes-corrida', 'screamer', 'Screamer', 'img/screamer.webp'),
+  ('esportes-corrida', 'star-wars-galactic-racer', 'Star Wars: Galactic Racer', 'img/star-wars-galactic-racer.webp'),
+  ('multiplayer', 'big-walk', 'Big Walk', 'img/big-walk.webp'),
+  ('multiplayer', 'cod-mw4', 'Call of Duty: Modern Warfare 4', 'img/cod-mw4.webp'),
+  ('multiplayer', 'gears-e-day', 'Gears of War: E-Day', 'img/gears-e-day.webp'),
+  ('multiplayer', 'marathon', 'Marathon', 'img/marathon.webp'),
+  ('multiplayer', 'meccha-chameleon', 'Meccha Chameleon', 'img/meccha-chameleon.webp'),
+  ('multiplayer', 'orbitals', 'Orbitals', 'img/orbitals.webp'),
+  ('adaptacao', 'cyberpunk-edgerunners-2', 'Cyberpunk: Edgerunners 2', 'img/cyberpunk-edgerunners-2.webp'),
+  ('adaptacao', 'fallout-s2', 'Fallout (Season 2)', 'img/fallout-s2.webp'),
+  ('adaptacao', 'mortal-kombat-2', 'Mortal Kombat II', 'img/mortal-kombat-2.webp'),
+  ('adaptacao', 'resident-evil-filme', 'Resident Evil', 'img/resident-evil-filme.webp'),
+  ('adaptacao', 'super-mario-galaxy-movie', 'The Super Mario Galaxy Movie', 'img/super-mario-galaxy-movie.webp'),
+  ('criacao-usuario', 'dream-of-silence', 'A Dream of Silence: Revamped', 'img/dream-of-silence.webp'),
+  ('criacao-usuario', 'create-aeronautics', 'Create Aeronautics', 'img/create-aeronautics.webp'),
+  ('criacao-usuario', 'nopixel-v', 'NoPixel V', 'img/nopixel-v.webp'),
+  ('criacao-usuario', 'star-wars-droid-tycoon', 'Star Wars Droid Tycoon', 'img/star-wars-droid-tycoon.webp'),
+  ('criacao-usuario', 'ttk', 'TTK', 'img/ttk.webp'),
+  ('criador', 'cdawg', 'CDawg', 'img/cdawg.webp'),
+  ('criador', 'cellbit', 'Cellbit', 'img/cellbit.webp'),
+  ('criador', 'ishowspeed', 'IShowSpeed', 'img/ishowspeed.webp'),
+  ('criador', 'lilsimsie', 'LilSimsie', 'img/lilsimsie.webp'),
+  ('criador', 'ohnepixel', 'OhnePixel', 'img/ohnepixel.webp'),
+  ('atleta', 'chovy', 'Chovy', 'img/chovy.webp'),
+  ('atleta', 'donk', 'donk', 'img/donk.webp'),
+  ('atleta', 'erde', 'ERDE', 'img/erde.webp'),
+  ('atleta', 'yatoro', 'Yatoro', 'img/yatoro.webp'),
+  ('atleta', 'zywoo', 'ZywOo', 'img/zywoo.webp'),
+  ('jogo-esports', 'cs2', 'Counter-Strike 2', 'img/cs2.webp'),
+  ('jogo-esports', 'dota2', 'Dota 2', 'img/dota2.webp'),
+  ('jogo-esports', 'lol', 'League of Legends', 'img/lol.webp'),
+  ('jogo-esports', 'mlbb', 'Mobile Legends: Bang Bang', 'img/mlbb.webp'),
+  ('jogo-esports', 'valorant', 'Valorant', 'img/valorant.webp'),
+  ('esports', 'geng', 'Gen.G', 'img/geng.webp'),
+  ('esports', 'loud', 'LOUD', 'img/loud.webp'),
+  ('esports', 'falcs2', 'Team Falcons', 'img/falcs2.webp'),
+  ('esports', 'falrl', 'Team Falcons', 'img/falrl.webp'),
+  ('esports', 'spirit', 'Team Spirit', 'img/spirit.webp'),
+  ('esports', 'vitality', 'Team Vitality', 'img/vitality.webp'),
+  ('aguardado', 'fable', 'Fable', 'img/fable.webp'),
+  ('aguardado', 'ff7r3', 'Final Fantasy VII Revelation', 'img/ff7r3.webp'),
+  ('aguardado', 'gowl', 'God of War Laufey', 'img/gowl.webp'),
+  ('aguardado', 'rev', 'Resident Evil Veronica', 'img/rev.webp'),
+  ('aguardado', 'tw4', 'The Witcher 4', 'img/tw4.webp');
+
+-- lembretes já enviados (para não repetir)
+create table if not exists diex_bot.enviados (
+  chave text primary key,
+  em    timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
+--  Envia uma mensagem pelo webhook
+-- ---------------------------------------------------------------------
+create or replace function diex_bot.enviar(corpo jsonb) returns void
+language plpgsql security definer set search_path = public, diex_bot, extensions as $$
+declare
+  url text;
+  aj  diex_bot.ajustes;
+begin
+  if corpo is null then return; end if;
+  select * into aj from diex_bot.ajustes where id = 1;
+  if aj is null or not aj.ligado then return; end if;
+  select decrypted_secret into url from vault.decrypted_secrets
+   where name = 'diex_discord_webhook' limit 1;
+  if url is null
+     or not (url like 'https://discord.com/api/webhooks/%'
+          or url like 'https://discordapp.com/api/webhooks/%'
+          or url like 'https://ptb.discord.com/api/webhooks/%'
+          or url like 'https://canary.discord.com/api/webhooks/%') then
+    raise notice 'Webhook do Discord não configurado (veja o topo do discord.sql)';
+    return;
+  end if;
+  perform net.http_post(
+    url     := url,
+    body    := corpo || jsonb_build_object(
+                 'username', 'DiEx Awards',
+                 'avatar_url', aj.site || 'img/icone-180.png',
+                 -- nunca marca ninguém (nem @everyone), mesmo se um nick tiver @
+                 'allowed_mentions', jsonb_build_object('parse', '[]'::jsonb)),
+    headers := '{"Content-Type": "application/json"}'::jsonb
+  );
+end $$;
+
+-- ---------------------------------------------------------------------
+--  Mensagem de vencedor
+-- ---------------------------------------------------------------------
+create or replace function diex_bot.msg_vencedor(cat text) returns jsonb
+language plpgsql stable security definer set search_path = public, diex_bot as $$
+declare
+  aj         diex_bot.ajustes;
+  ind        text;
+  nome_cat   text;
+  tit        text;
+  img        text;
+  total      int;
+  nacertos   int;
+  acertos    text;
+  maisvot    text;
+  placar     text;
+  anunciadas int;
+  totalcat   int;
+begin
+  select * into aj from diex_bot.ajustes where id = 1;
+  select indicado into ind from public.vencedores where categoria = cat;
+  if ind is null then return null; end if;
+  select nome into nome_cat from diex_bot.categorias where id = cat;
+  select titulo, imagem into tit, img from diex_bot.indicados
+   where categoria = cat and indicado = ind;
+
+  select count(*) into total from public.votos where categoria = cat;
+  select count(*), string_agg(p.nick, ', ' order by lower(p.nick))
+    into nacertos, acertos
+    from public.votos v join public.perfis p on p.id = v.user_id
+   where v.categoria = cat and v.indicado = ind;
+
+  select string_agg(format('%s (%s %s)', coalesce(i.titulo, x.indicado), x.n,
+                           case when x.n = 1 then 'voto' else 'votos' end), ' · ')
+    into maisvot
+    from (select indicado, count(*) n, rank() over (order by count(*) desc) r
+            from public.votos where categoria = cat group by indicado) x
+    left join diex_bot.indicados i on i.categoria = cat and i.indicado = x.indicado
+   where x.r = 1;
+
+  with pts as (
+    select p.nick, count(*) n
+      from public.votos v
+      join public.vencedores w on w.categoria = v.categoria and w.indicado = v.indicado
+      join public.perfis p on p.id = v.user_id
+     group by p.nick),
+  r as (select nick, n, dense_rank() over (order by n desc) pos from pts)
+  select string_agg(format('%s %s: %s',
+           case pos when 1 then '🥇' when 2 then '🥈' else '🥉' end, nick, n),
+           E'\n' order by pos, lower(nick))
+    into placar from r where pos <= 3;
+
+  select count(*) into anunciadas from public.vencedores;
+  select count(*) into totalcat from diex_bot.categorias;
+
+  return jsonb_build_object('embeds', jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+    'title', left('🏆 ' || coalesce(nome_cat, cat) || ': ' || coalesce(tit, ind), 250),
+    'url', aj.site || 'resultados',
+    'color', 15250508,
+    'description', 'O vencedor da categoria saiu!',
+    'thumbnail', case when img is not null then jsonb_build_object('url', aj.site || img) end,
+    'fields', jsonb_build_array(
+      jsonb_build_object('name', format('✅ Acertaram (%s/%s)', nacertos, total),
+        'value', left(coalesce(acertos, 'Ninguém acertou 😬'), 1000), 'inline', true),
+      jsonb_build_object('name', '🗳️ Mais votado no DiEx',
+        'value', left(coalesce(maisvot, 'Ninguém votou'), 1000), 'inline', true),
+      jsonb_build_object('name', '📊 Placar de acertos',
+        'value', left(coalesce(placar, '—'), 1000), 'inline', true),
+      jsonb_build_object('name', 'Categorias',
+        'value', format('%s de %s anunciadas', anunciadas, totalcat), 'inline', true),
+      jsonb_build_object('name', chr(8203),
+        'value', format('[Ver resultados no site →](%sresultados)', aj.site), 'inline', false))
+  ))));
+end $$;
+
+-- dispara quando o admin define (ou troca) um vencedor
+create or replace function diex_bot.ao_definir_vencedor() returns trigger
+language plpgsql security definer set search_path = public, diex_bot as $$
+begin
+  if tg_op = 'INSERT' or old.indicado is distinct from new.indicado then
+    begin
+      perform diex_bot.enviar(diex_bot.msg_vencedor(new.categoria));
+    exception when others then
+      -- aviso no Discord nunca impede de salvar o vencedor
+      raise warning 'Discord: %', sqlerrm;
+    end;
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists diex_avisa_discord on public.vencedores;
+create trigger diex_avisa_discord
+  after insert or update of indicado on public.vencedores
+  for each row execute function diex_bot.ao_definir_vencedor();
+
+-- ---------------------------------------------------------------------
+--  Lembrete diário (meio-dia)
+-- ---------------------------------------------------------------------
+create or replace function diex_bot.msg_lembrete() returns jsonb
+language plpgsql stable security definer set search_path = public, diex_bot as $$
+declare
+  aj        diex_bot.ajustes;
+  ctl       public.controle;
+  hoje      date := (now() at time zone 'America/Sao_Paulo')::date;
+  dias      int;
+  totalcat  int;
+  pessoas   int;
+  completos int;
+  faltam    text;
+  titulo    text;
+  texto     text;
+  fecha     timestamp;
+begin
+  select * into aj from diex_bot.ajustes where id = 1;
+  select * into ctl from public.controle where id = 1;
+  dias := (aj.evento_inicio at time zone 'America/Sao_Paulo')::date - hoje;
+  if dias < 0 then return null; end if;
+
+  select count(*) into totalcat from diex_bot.categorias;
+  select count(*),
+         count(*) filter (where n >= totalcat),
+         string_agg(nick, ', ' order by lower(nick)) filter (where n < totalcat)
+    into pessoas, completos, faltam
+    from (select p.nick, count(v.categoria) n
+            from public.perfis p left join public.votos v on v.user_id = p.id
+           group by p.id, p.nick) x;
+
+  titulo := case
+    when dias = 0 then '🎮 Hoje é dia de The Game Awards!'
+    when dias = 1 then '⏳ Falta 1 dia para o The Game Awards!'
+    else format('⏳ Faltam %s dias para o The Game Awards!', dias) end;
+
+  if ctl.encerra_em is not null then
+    fecha := ctl.encerra_em at time zone 'America/Sao_Paulo';
+    texto := format('A votação do DiEx fecha **%s às %s**.',
+      to_char(fecha, 'DD/MM'),
+      case when extract(minute from fecha) = 0 then to_char(fecha, 'FMHH24') || 'h'
+           else to_char(fecha, 'FMHH24') || 'h' || to_char(fecha, 'MI') end);
+  else
+    texto := 'A votação do DiEx está aberta.';
+  end if;
+  texto := texto || format(' Já votaram em tudo: **%s de %s**.', completos, pessoas);
+  if faltam is not null then
+    texto := texto || E'\nAinda faltam categorias para: ' || left(faltam, 1500) || '.';
+  end if;
+  texto := texto || format(E'\n\n[Votar agora →](%s) · [Jogar o BinGEx →](%sbingo)', aj.site, aj.site);
+
+  return jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+    'title', titulo, 'url', aj.site, 'color', 5793266, 'description', texto)));
+end $$;
+
+create or replace function diex_bot.lembrete_diario() returns void
+language plpgsql security definer set search_path = public, diex_bot as $$
+declare
+  hoje date := (now() at time zone 'America/Sao_Paulo')::date;
+begin
+  -- só lembra enquanto a votação estiver aberta
+  if not public.votacao_liberada() then return; end if;
+  insert into diex_bot.enviados (chave) values ('lembrete-' || hoje) on conflict do nothing;
+  if not found then return; end if;
+  perform diex_bot.enviar(diex_bot.msg_lembrete());
+end $$;
+
+-- ---------------------------------------------------------------------
+--  Última hora (confere de hora em hora; manda 1 vez, ~1h antes de fechar)
+-- ---------------------------------------------------------------------
+create or replace function diex_bot.aviso_ultima_hora() returns void
+language plpgsql security definer set search_path = public, diex_bot as $$
+declare
+  aj  diex_bot.ajustes;
+  ctl public.controle;
+  fecha timestamp;
+  show  timestamp;
+  hora  text;
+begin
+  select * into aj from diex_bot.ajustes where id = 1;
+  select * into ctl from public.controle where id = 1;
+  if ctl is null or not ctl.votacao_aberta or ctl.encerra_em is null then return; end if;
+  if ctl.encerra_em - now() not between interval '30 minutes' and interval '90 minutes' then return; end if;
+  insert into diex_bot.enviados (chave) values ('ultima-hora-' || ctl.encerra_em) on conflict do nothing;
+  if not found then return; end if;
+
+  fecha := ctl.encerra_em at time zone 'America/Sao_Paulo';
+  show  := aj.evento_inicio at time zone 'America/Sao_Paulo';
+  hora  := to_char(fecha, 'FMHH24') || 'h' || case when extract(minute from fecha) = 0 then '' else to_char(fecha, 'MI') end;
+  perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+    'title', '🚨 Última hora de votação!',
+    'url', aj.site,
+    'color', 15548997,
+    'description', format('A votação fecha às **%s**%s. Quem ainda não votou, corre!',
+        hora,
+        case when show::date = fecha::date and show > fecha
+             then format(' e o show começa às **%s**',
+                  to_char(show, 'FMHH24') || 'h' || case when extract(minute from show) = 0 then '' else to_char(show, 'MI') end)
+             else '' end)
+      || format(E'\n\n[Votar agora →](%s)', aj.site)))));
+end $$;
+
+-- ---------------------------------------------------------------------
+--  Mensagem de teste
+-- ---------------------------------------------------------------------
+create or replace function diex_bot.testar() returns text
+language plpgsql security definer set search_path = public, diex_bot as $$
+declare aj diex_bot.ajustes;
+begin
+  select * into aj from diex_bot.ajustes where id = 1;
+  perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+    'title', '👋 DiEx Awards conectado!',
+    'url', aj.site,
+    'color', 15250508,
+    'description', 'Os avisos de vencedores e os lembretes vão aparecer aqui.'))));
+  return 'Mensagem de teste enviada (se não aparecer em alguns segundos, confira o link do webhook).';
+end $$;
+
+-- ninguém além do próprio banco chama essas funções
+revoke all on all functions in schema diex_bot from public;
+revoke all on all tables in schema diex_bot from public;
+do $$ begin
+  revoke all on all functions in schema diex_bot from anon, authenticated;
+  revoke all on all tables in schema diex_bot from anon, authenticated;
+exception when undefined_object then null; end $$;
+
+-- ---------------------------------------------------------------------
+--  Agendamentos (horário do servidor é UTC: 15h UTC = 12h de Brasília)
+-- ---------------------------------------------------------------------
+select cron.schedule('diex-lembrete-diario', '0 15 * * *', 'select diex_bot.lembrete_diario()');
+select cron.schedule('diex-ultima-hora', '0 * * * *', 'select diex_bot.aviso_ultima_hora()');
+
+-- Conferência
+select
+  (select count(*) from diex_bot.categorias) as categorias,
+  (select count(*) from diex_bot.indicados)  as indicados,
+  (select count(*) from vault.secrets where name = 'diex_discord_webhook') as webhook_configurado,
+  (select count(*) from cron.job where jobname like 'diex-%') as agendamentos;
