@@ -7,6 +7,9 @@
 --   • Lembrete todo dia ao meio-dia: dias que faltam e quem ainda não votou em tudo
 --   • Aviso de "última hora" 1h antes da votação fechar
 --   • BinGEx: cada casa marcada, cada linha fechada e cartela completa
+--   • BinGEx: contador (+1) — junta cliques seguidos numa mensagem só
+--   • Votação encerrada, show começando e resumo final (pódio)
+--   • Zebra: vencedor em que ninguém do DiEx votou
 --
 --  Pode rodar de novo quantas vezes quiser (não apaga nada).
 --
@@ -43,9 +46,11 @@ create table if not exists diex_bot.ajustes (
   evento_inicio timestamptz not null,
   ligado        boolean not null default true
 );
-insert into diex_bot.ajustes (id, site, evento_inicio)
-values (1, 'https://lucascardosoex.github.io/DiExAwardsVote2026/', '2026-12-10T21:30:00-03:00')
-on conflict (id) do update set site = excluded.site, evento_inicio = excluded.evento_inicio;
+alter table diex_bot.ajustes add column if not exists evento_link text;
+insert into diex_bot.ajustes (id, site, evento_inicio, evento_link)
+values (1, 'https://lucascardosoex.github.io/DiExAwardsVote2026/', '2026-12-10T21:30:00-03:00', 'https://discord.gg/3CuZ8WCjx?event=1573434513621651496')
+on conflict (id) do update set site = excluded.site, evento_inicio = excluded.evento_inicio,
+  evento_link = excluded.evento_link;
 
 -- nomes bonitos das categorias e indicados (copiados do config.js)
 create table if not exists diex_bot.categorias (
@@ -250,6 +255,14 @@ insert into diex_bot.indicados (categoria, indicado, titulo, imagem) values
   ('aguardado', 'rev', 'Resident Evil Veronica', 'img/rev.webp'),
   ('aguardado', 'tw4', 'The Witcher 4', 'img/tw4.webp');
 
+-- contador do BinGEx: guarda os cliques e manda uma mensagem só depois que você para de clicar
+create table if not exists diex_bot.contador_pendente (
+  item_id bigint primary key,
+  de      int not null,
+  para    int not null,
+  em      timestamptz not null default now()
+);
+
 -- lembretes já enviados (para não repetir)
 create table if not exists diex_bot.enviados (
   chave text primary key,
@@ -261,6 +274,7 @@ alter table diex_bot.ajustes    enable row level security;
 alter table diex_bot.categorias enable row level security;
 alter table diex_bot.indicados  enable row level security;
 alter table diex_bot.enviados   enable row level security;
+alter table diex_bot.contador_pendente enable row level security;
 
 -- ---------------------------------------------------------------------
 --  Envia uma mensagem pelo webhook
@@ -354,7 +368,9 @@ begin
     'title', left('🏆 ' || coalesce(nome_cat, cat) || ': ' || coalesce(tit, ind), 250),
     'url', aj.site || 'resultados',
     'color', 15250508,
-    'description', 'O vencedor da categoria saiu!',
+    'description', case when total > 0 and nacertos = 0
+                        then '😱 **ZEBRA!** Ninguém do DiEx apostou nisso.'
+                        else 'O vencedor da categoria saiu!' end,
     'thumbnail', case when img is not null then jsonb_build_object('url', aj.site || img) end,
     'fields', jsonb_build_array(
       jsonb_build_object('name', format('✅ Acertaram (%s/%s)', nacertos, total),
@@ -370,6 +386,67 @@ begin
   ))));
 end $$;
 
+-- resumo final: quando a última categoria é anunciada
+create or replace function diex_bot.msg_resumo() returns jsonb
+language plpgsql stable security definer set search_path = public, diex_bot as $$
+declare
+  aj       diex_bot.ajustes;
+  podio    text;
+  pior     record;
+  goty_ind text;
+  goty_tit text;
+  goty_quem text;
+begin
+  select * into aj from diex_bot.ajustes where id = 1;
+
+  with pts as (
+    select p.nick, count(w.categoria) n
+      from public.perfis p
+      join public.votos v on v.user_id = p.id
+      left join public.vencedores w on w.categoria = v.categoria and w.indicado = v.indicado
+     group by p.nick),
+  r as (select nick, n, dense_rank() over (order by n desc) pos from pts)
+  select string_agg(format('%s **%s**: %s %s',
+           case pos when 1 then '🥇' when 2 then '🥈' else '🥉' end, nick, n,
+           case when n = 1 then 'acerto' else 'acertos' end),
+           E'\n' order by pos, lower(nick))
+    into podio from r where pos <= 3;
+
+  -- categoria em que o DiEx mais errou (menor % de acerto, com pelo menos 1 voto)
+  select c.nome, x.acertos, x.total into pior
+    from (select v.categoria, count(*) total,
+                 count(*) filter (where v.indicado = w.indicado) acertos
+            from public.votos v join public.vencedores w on w.categoria = v.categoria
+           group by v.categoria) x
+    join diex_bot.categorias c on c.id = x.categoria
+   order by x.acertos::numeric / x.total, x.total desc, c.ordem
+   limit 1;
+
+  select w.indicado into goty_ind from public.vencedores w where w.categoria = 'goty';
+  select titulo into goty_tit from diex_bot.indicados where categoria = 'goty' and indicado = goty_ind;
+  select string_agg(p.nick, ', ' order by lower(p.nick)) into goty_quem
+    from public.votos v join public.perfis p on p.id = v.user_id
+   where v.categoria = 'goty' and v.indicado = goty_ind;
+
+  return jsonb_build_object('embeds', jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+    'title', '🏁 Fim do The Game Awards DiEx Edition!',
+    'url', aj.site || 'resultados',
+    'color', 15250508,
+    'description', 'Todas as categorias foram anunciadas. Obrigado por votar!',
+    'fields', jsonb_build_array(
+      jsonb_build_object('name', '🏆 Pódio de acertos', 'value', left(coalesce(podio, '—'), 1000), 'inline', false),
+      jsonb_build_object('name', '🎮 Acertaram o Jogo do Ano'
+          || case when goty_tit is not null then ' (' || goty_tit || ')' else '' end,
+        'value', left(coalesce(goty_quem, 'Ninguém 😬'), 1000), 'inline', false),
+      jsonb_build_object('name', '🤡 Onde o DiEx mais errou',
+        'value', case when pior is null then '—'
+                      else format('%s: só %s de %s acertaram', pior.nome, pior.acertos, pior.total) end,
+        'inline', false),
+      jsonb_build_object('name', chr(8203),
+        'value', format('[Ver todos os resultados →](%sresultados)', aj.site), 'inline', false))
+  ))));
+end $$;
+
 -- dispara quando o admin define (ou troca) um vencedor
 create or replace function diex_bot.ao_definir_vencedor() returns trigger
 language plpgsql security definer set search_path = public, diex_bot as $$
@@ -377,6 +454,11 @@ begin
   if tg_op = 'INSERT' or old.indicado is distinct from new.indicado then
     begin
       perform diex_bot.enviar(diex_bot.msg_vencedor(new.categoria));
+      -- última categoria anunciada → resumo final (uma vez)
+      if (select count(*) from public.vencedores) >= (select count(*) from diex_bot.categorias) then
+        insert into diex_bot.enviados (chave) values ('resumo-final') on conflict do nothing;
+        if found then perform diex_bot.enviar(diex_bot.msg_resumo()); end if;
+      end if;
     exception when others then
       -- aviso no Discord nunca impede de salvar o vencedor
       raise warning 'Discord: %', sqlerrm;
@@ -499,6 +581,147 @@ do $$ begin
       for each row execute function diex_bot.ao_marcar_bingo();
   end if;
 end $$;
+
+-- contador (+1): anota e o agendador manda quando você parar de clicar
+create or replace function diex_bot.ao_contar_bingo() returns trigger
+language plpgsql security definer set search_path = public, diex_bot as $$
+begin
+  if new.contador is distinct from old.contador then
+    insert into diex_bot.contador_pendente (item_id, de, para, em)
+    values (new.id, coalesce(old.contador, 0), new.contador, now())
+    on conflict (item_id) do update set para = excluded.para, em = now();
+  end if;
+  return null;
+end $$;
+
+do $$ begin
+  if to_regclass('public.bingo') is not null
+     and exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'bingo' and column_name = 'contador') then
+    drop trigger if exists diex_conta_discord on public.bingo;
+    create trigger diex_conta_discord
+      after update of contador on public.bingo
+      for each row execute function diex_bot.ao_contar_bingo();
+  end if;
+end $$;
+
+create or replace function diex_bot.enviar_contadores(espera interval default interval '8 seconds')
+returns void language plpgsql security definer set search_path = public, diex_bot as $$
+declare
+  aj diex_bot.ajustes;
+  p  record;
+  b  record;
+  linhas jsonb := '[]'::jsonb;
+begin
+  select * into aj from diex_bot.ajustes where id = 1;
+  for p in delete from diex_bot.contador_pendente where em <= now() - espera returning * loop
+    continue when p.para <= p.de;   -- só avisa quando subiu
+    select * into b from public.bingo where id = p.item_id;
+    continue when b is null or b.status <> 'aprovada';
+    linhas := linhas || to_jsonb(format('%s **%s** %s (×%s)',
+      '🔁', case when b.oculta then '❓ Casa surpresa' else b.texto end,
+      case when b.contador = 1 then 'aconteceu!' else 'aconteceu de novo!' end, b.contador));
+  end loop;
+  if jsonb_array_length(linhas) = 0 then return; end if;
+  perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+    'title', '🔢 BinGEx: contador',
+    'url', aj.site || 'bingo',
+    'color', 16732043,
+    'description', left((select string_agg(x, E'\n') from jsonb_array_elements_text(linhas) x), 3500)))));
+end $$;
+
+-- ---------------------------------------------------------------------
+--  Votação encerrada e show começando (conferido a cada minuto)
+-- ---------------------------------------------------------------------
+create or replace function diex_bot.conferir_eventos() returns void
+language plpgsql security definer set search_path = public, diex_bot as $$
+declare
+  aj      diex_bot.ajustes;
+  pessoas int;
+  votos   int;
+  completos int;
+  totalcat int;
+begin
+  select * into aj from diex_bot.ajustes where id = 1;
+
+  -- votação encerrada (prazo ou botão do Admin). Se reabrir, pode avisar de novo depois.
+  if public.votacao_liberada() then
+    delete from diex_bot.enviados where chave = 'votacao-encerrada';
+  else
+    insert into diex_bot.enviados (chave) values ('votacao-encerrada') on conflict do nothing;
+    if found then
+      select count(*) into totalcat from diex_bot.categorias;
+      select count(distinct user_id), count(*) into pessoas, votos from public.votos;
+      select count(*) into completos from (select user_id from public.votos group by user_id
+                                           having count(*) >= totalcat) x;
+      perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+        'title', '🔒 Votação encerrada!',
+        'url', aj.site || 'resultados',
+        'color', 15548997,
+        'description', format(E'**%s %s** votaram (%s em todas as categorias), **%s votos** no total.\nAgora é torcer! 🍿\n\n[Ver os votos da galera →](%sresultados)',
+          pessoas, case when pessoas = 1 then 'pessoa' else 'pessoas' end, completos, votos, aj.site)))));
+    end if;
+  end if;
+
+  -- show começando (manda uma vez, até 1h depois do início)
+  if now() >= aj.evento_inicio and now() < aj.evento_inicio + interval '1 hour' then
+    insert into diex_bot.enviados (chave) values ('show-comecou') on conflict do nothing;
+    if found then
+      perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+        'title', '🔴 Começou o The Game Awards!',
+        'url', coalesce(aj.evento_link, aj.site),
+        'color', 15548997,
+        'description', 'Bora pra call assistir junto!'
+          || case when aj.evento_link is not null
+                  then format(E'\n\n[Entrar no evento do Discord →](%s)', aj.evento_link) else '' end
+          || format(E'\n[Abrir a cartela do BinGEx →](%sbingo) · [Resultados →](%sresultados)', aj.site, aj.site)))));
+    end if;
+  end if;
+
+  -- marcos de participação (enquanto a votação está aberta)
+  if public.votacao_liberada() then
+    select count(*) into totalcat from diex_bot.categorias;
+    select count(*), count(*) filter (where n >= totalcat) into pessoas, completos
+      from (select p.id, count(v.categoria) n from public.perfis p
+              left join public.votos v on v.user_id = p.id group by p.id) x;
+    if pessoas >= 4 and completos * 2 >= pessoas then
+      insert into diex_bot.enviados (chave) values ('marco-metade') on conflict do nothing;
+      if found and completos < pessoas then
+        perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+          'title', '📈 Metade da galera já votou em tudo!',
+          'url', aj.site, 'color', 5793266,
+          'description', format(E'**%s de %s** já completaram as %s categorias. Falta você?\n\n[Votar agora →](%s)',
+            completos, pessoas, totalcat, aj.site)))));
+      end if;
+    end if;
+    if pessoas >= 2 and completos = pessoas then
+      insert into diex_bot.enviados (chave) values ('marco-todos') on conflict do nothing;
+      if found then
+        perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+          'title', '🎉 Todo mundo já votou em tudo!',
+          'url', aj.site, 'color', 15250508,
+          'description', format('Os **%s** participantes completaram as %s categorias. Agora é esperar o show!',
+            pessoas, totalcat)))));
+      end if;
+    end if;
+  end if;
+end $$;
+
+-- fechar/reabrir no Admin avisa na hora (sem esperar o agendador)
+create or replace function diex_bot.ao_mudar_controle() returns trigger
+language plpgsql security definer set search_path = public, diex_bot as $$
+begin
+  begin
+    perform diex_bot.conferir_eventos();
+  exception when others then
+    raise warning 'Discord: %', sqlerrm;
+  end;
+  return null;
+end $$;
+drop trigger if exists diex_avisa_discord on public.controle;
+create trigger diex_avisa_discord
+  after update on public.controle
+  for each row execute function diex_bot.ao_mudar_controle();
 
 -- ---------------------------------------------------------------------
 --  Lembrete diário (meio-dia)
@@ -632,6 +855,13 @@ exception when undefined_object then null; end $$;
 -- ---------------------------------------------------------------------
 select cron.schedule('diex-lembrete-diario', '0 15 * * *', 'select diex_bot.lembrete_diario()');
 select cron.schedule('diex-ultima-hora', '0 * * * *', 'select diex_bot.aviso_ultima_hora()');
+select cron.schedule('diex-eventos', '* * * * *', 'select diex_bot.conferir_eventos()');
+-- contador do BinGEx: confere a cada 10 s (se o Supabase não aceitar segundos, a cada minuto)
+do $$ begin
+  perform cron.schedule('diex-contador', '10 seconds', 'select diex_bot.enviar_contadores()');
+exception when others then
+  perform cron.schedule('diex-contador', '* * * * *', 'select diex_bot.enviar_contadores()');
+end $$;
 
 -- Conferência
 select
