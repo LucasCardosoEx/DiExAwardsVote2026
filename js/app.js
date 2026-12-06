@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206a";
+const VERSAO = "20261206b";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -2154,8 +2154,8 @@ function desenharOnline(box, lista) {
 //  - no dia do evento o admin marca as casas; linha/coluna/diagonal
 //    completa ganha um risco, som e confete
 // =====================================================================
-const BINGO_CENTRO = 12;
-const BINGO_CASAS = [...Array(25).keys()].filter((i) => i !== BINGO_CENTRO);
+// 25 casas, todas disponíveis (sem casa livre no centro)
+const BINGO_CASAS = [...Array(25).keys()];
 const BINGO_LINHAS = [
   ...[0, 1, 2, 3, 4].map((r) => [0, 1, 2, 3, 4].map((c) => r * 5 + c)),
   ...[0, 1, 2, 3, 4].map((c) => [0, 1, 2, 3, 4].map((r) => r * 5 + c)),
@@ -2171,7 +2171,7 @@ function bingoGrade() {
   return g;
 }
 function bingoMarcada(g, i) {
-  return i === BINGO_CENTRO || !!(g[i] && g[i].marcada);
+  return !!(g[i] && g[i].marcada);
 }
 function bingoFechadas(g) {
   return BINGO_LINHAS.filter((L) => L.every((i) => bingoMarcada(g, i)));
@@ -2282,14 +2282,6 @@ function atualizarBingo() {
   r.cartela.classList.toggle("admin", admin);
   r.cartela.replaceChildren(
     ...g.map((b, i) => {
-      if (i === BINGO_CENTRO) {
-        const c = el("div", "casa livre");
-        const im = el("img");
-        im.src = "img/icone-180.png";
-        im.alt = "Casa livre";
-        c.append(im, el("small", null, "LIVRE"));
-        return c;
-      }
       if (!b) {
         const c = el("div", "casa vazia");
         c.append(el("span", null, "aguardando sugestão"));
@@ -2347,9 +2339,7 @@ function atualizarBingo() {
       r.riscos.append(ln);
     }
   }
-  const marcadas = g.filter(
-    (b, i) => i !== BINGO_CENTRO && b && b.marcada,
-  ).length;
+  const marcadas = g.filter((b) => b && b.marcada).length;
   r.nMarc.textContent = String(marcadas);
   r.nLin.textContent = String(fechadas.length);
   r.boxLin.classList.toggle("bingo-on", fechadas.length > 0);
@@ -2363,10 +2353,10 @@ function atualizarBingo() {
   }
   if (fechadas.length === 0) r.banner.classList.remove("on");
   bingoLinhasAntes = fechadas.length;
-  const ocupadas = g.filter((b, i) => i !== BINGO_CENTRO && b).length;
+  const ocupadas = g.filter((b) => b).length;
   r.legenda.textContent = admin
-    ? `Admin: clique numa casa para marcar ou desmarcar o que aconteceu. ↩ tira da cartela. ${ocupadas}/24 casas preenchidas.`
-    : `Passe o mouse numa casa para ver quem sugeriu. ${ocupadas}/24 casas preenchidas.`;
+    ? `Admin: clique numa casa para marcar ou desmarcar o que aconteceu. ↩ tira da cartela. ${ocupadas}/25 casas preenchidas.`
+    : `Passe o mouse numa casa para ver quem sugeriu. ${ocupadas}/25 casas preenchidas.`;
 
   // formulário
   const aberta = votacaoAberta();

@@ -13,13 +13,17 @@ create table if not exists public.bingo (
   texto     text not null,
   autor     uuid references public.perfis(id) on delete set null default auth.uid(),
   status    text not null default 'pendente' check (status in ('pendente','aprovada','recusada')),
-  posicao   int check (posicao between 0 and 24 and posicao <> 12),
+  posicao   int check (posicao between 0 and 24),
   marcada   boolean not null default false,
   criado_em timestamptz not null default now(),
   -- cada casa da cartela só tem um item; só item aprovado ocupa casa
   constraint bingo_casa_unica unique (posicao),
   constraint bingo_aprovada_tem_casa check ((status = 'aprovada') = (posicao is not null))
 );
+
+-- Cartela com 25 casas (sem centro livre). Ajusta quem já tinha rodado a versão antiga.
+alter table public.bingo drop constraint if exists bingo_posicao_check;
+alter table public.bingo add constraint bingo_posicao_check check (posicao between 0 and 24);
 
 -- Sugestão nova: quem sugeriu é sempre quem está logado, entra como pendente
 create or replace function public.bingo_nova_sugestao()
