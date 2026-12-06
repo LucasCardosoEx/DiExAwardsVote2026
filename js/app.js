@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261205b";
+const VERSAO = "20261206a";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -178,6 +178,7 @@ const totalVotados = () => CATS.filter((c) => meuVoto(c.id)).length;
 const urlHome = () => BASE;
 const urlAdmin = () => BASE + "admin";
 const urlResultados = () => BASE + "resultados";
+const urlBingo = () => BASE + "bingo";
 const urlCategoria = (c) => BASE + "categorias/" + c.slug;
 
 function rotaAtual() {
@@ -194,6 +195,7 @@ function rotaAtual() {
   if (rel === "admin" || rel === "admin/") return { tipo: "admin" };
   if (rel === "resultados" || rel === "resultados/")
     return { tipo: "resultados" };
+  if (rel === "bingo" || rel === "bingo/") return { tipo: "bingo" };
   const m = rel.match(/^categorias\/([^/]+)\/?$/);
   if (m) {
     const slug = decodeURIComponent(m[1]);
@@ -263,13 +265,23 @@ function renderConta() {
   ao.rel = "noopener";
   ao.title = "Amigo Oculto do DiEx";
   ao.setAttribute("aria-label", "Abrir o Amigo Oculto do DiEx");
-  ao.append(el("span", null, "🎁"), el("span", "ao-txt", "Amigo Oculto"));
+  const aoIc = el("img", "ao-icone");
+  aoIc.src = "img/amigo-oculto.png";
+  aoIc.alt = "";
+  aoIc.width = aoIc.height = 22;
+  ao.append(aoIc, el("span", "ao-txt", "Amigo Oculto"));
   box.append(ao);
 
   if (!sb) return;
 
-  const linkResultados = () =>
-    link(urlResultados(), "botao ghost painel-link", "Resultados");
+  const linkResultados = () => {
+    const f = document.createDocumentFragment();
+    f.append(
+      link(urlBingo(), "botao ghost painel-link", "BinGEx"),
+      link(urlResultados(), "botao ghost painel-link", "Resultados"),
+    );
+    return f;
+  };
 
   if (!session) {
     box.append(linkResultados());
@@ -803,6 +815,7 @@ function render() {
     else if (tipo === "categoria") atualizarCategoria();
     else if (tipo === "admin") atualizarAdmin();
     else if (tipo === "resultados") atualizarResultados();
+    else if (tipo === "bingo") atualizarBingo();
   } else {
     chaveView = chave;
     refs = null;
@@ -815,7 +828,9 @@ function render() {
             ? "Resultados"
             : tipo === "admin"
               ? "Admin"
-              : "Outra página";
+              : tipo === "bingo"
+                ? "BinGEx"
+                : "Outra página";
     avisarOnline();
     app.replaceChildren(
       tipo === "home"
@@ -826,9 +841,11 @@ function render() {
             ? viewAdmin()
             : tipo === "resultados"
               ? viewResultados()
-              : tipo === "carregando"
-                ? el("p", "hint", "Carregando…")
-                : viewNaoEncontrada(),
+              : tipo === "bingo"
+                ? viewBingo()
+                : tipo === "carregando"
+                  ? el("p", "hint", "Carregando…")
+                  : viewNaoEncontrada(),
     );
   }
 
@@ -839,7 +856,9 @@ function render() {
         ? "Admin · DiEx Awards"
         : tipo === "resultados"
           ? "Resultados · DiEx Awards"
-          : "The Game Awards DiEx Edition";
+          : tipo === "bingo"
+            ? "BinGEx · DiEx Awards"
+            : "The Game Awards DiEx Edition";
 }
 
 // ---------------------------------------------------------------------
@@ -1150,6 +1169,13 @@ async function carregar() {
       .maybeSingle(),
     sb.from("vencedores").select("categoria,indicado"),
   ]);
+  // BinGEx (bingo.sql). Se a tabela não existir ainda, a tela avisa.
+  const bg = await sb
+    .from("bingo")
+    .select("id,texto,autor,status,posicao,marcada,criado_em")
+    .order("criado_em", { ascending: true });
+  bingoOk = !bg.error;
+  bingo = bg.error ? [] : bg.data || [];
   controle = !c.error && c.data ? c.data : null;
   const antes = vencedores;
   vencedores = {};
@@ -1170,6 +1196,8 @@ async function carregar() {
   render();
 }
 let jaCarregou = false;
+let bingo = [];
+let bingoOk = true;
 
 async function verificarAdmin() {
   souAdmin = false;
@@ -2119,6 +2147,332 @@ function desenharOnline(box, lista) {
   box.append(fila);
 }
 
+// =====================================================================
+//  BinGEx: cartela da comunidade (bingo.sql)
+//  - qualquer pessoa logada sugere (até a votação fechar)
+//  - o admin aprova (entra na próxima casa livre) ou recusa (fica riscada)
+//  - no dia do evento o admin marca as casas; linha/coluna/diagonal
+//    completa ganha um risco, som e confete
+// =====================================================================
+const BINGO_CENTRO = 12;
+const BINGO_CASAS = [...Array(25).keys()].filter((i) => i !== BINGO_CENTRO);
+const BINGO_LINHAS = [
+  ...[0, 1, 2, 3, 4].map((r) => [0, 1, 2, 3, 4].map((c) => r * 5 + c)),
+  ...[0, 1, 2, 3, 4].map((c) => [0, 1, 2, 3, 4].map((r) => r * 5 + c)),
+  [0, 6, 12, 18, 24],
+  [4, 8, 12, 16, 20],
+];
+let bingoLinhasAntes = null;
+
+function bingoGrade() {
+  const g = Array(25).fill(null);
+  for (const b of bingo)
+    if (b.status === "aprovada" && b.posicao != null) g[b.posicao] = b;
+  return g;
+}
+function bingoMarcada(g, i) {
+  return i === BINGO_CENTRO || !!(g[i] && g[i].marcada);
+}
+function bingoFechadas(g) {
+  return BINGO_LINHAS.filter((L) => L.every((i) => bingoMarcada(g, i)));
+}
+
+function viewBingo() {
+  const sec = el("section", "bingo");
+
+  const cab = el("div", "bingo-cab");
+  const tit = el("div");
+  const logo = el("h1", "bingo-logo");
+  logo.setAttribute("aria-label", "BinGEx");
+  for (const l of "BinGEx") logo.append(el("span", null, l));
+  tit.append(
+    logo,
+    el(
+      "p",
+      "bingo-sub",
+      "A cartela da comunidade para a noite do TGA. Sugira o que você acha que vai acontecer; durante o evento o admin marca o que rolar.",
+    ),
+  );
+  const placar = el("div", "bingo-placar");
+  const nMarc = el("b", null, "0");
+  const nLin = el("b", null, "0");
+  const boxLin = el("div");
+  const boxMarc = el("div");
+  boxMarc.append(nMarc, el("span", null, "Aconteceram"));
+  boxLin.append(nLin, el("span", null, "Linhas fechadas"));
+  placar.append(boxMarc, boxLin);
+  cab.append(tit, placar);
+
+  const banner = el("div", "bingo-banner", "BINGO! 🎉 Linha fechada");
+  banner.setAttribute("role", "status");
+  const aviso = el("p", "notice err");
+  aviso.hidden = true;
+
+  const corpo = el("div", "bingo-corpo");
+  const esq = el("div");
+  const wrap = el("div", "cartela-wrap");
+  const cartela = el("div", "cartela");
+  const riscos = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  riscos.setAttribute("class", "riscos");
+  riscos.setAttribute("viewBox", "0 0 100 100");
+  riscos.setAttribute("preserveAspectRatio", "none");
+  riscos.setAttribute("aria-hidden", "true");
+  wrap.append(cartela, riscos);
+  const legenda = el("p", "cartela-legenda");
+  esq.append(wrap, legenda);
+
+  const dir = el("div", "sug");
+  dir.append(el("h2", null, "Sugestões"));
+  const form = el("form", "sug-form");
+  const lbl = el("label", "vh", "Sua sugestão");
+  lbl.htmlFor = "bingo-nova";
+  const inp = el("input");
+  inp.id = "bingo-nova";
+  inp.maxLength = 60;
+  inp.placeholder = "Ex.: Anunciam Half-Life 3";
+  inp.autocomplete = "off";
+  const enviar = el("button", "botao", "Sugerir");
+  enviar.type = "submit";
+  form.append(lbl, inp, enviar);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    sugerirBingo(inp, enviar);
+  };
+  const formAviso = el("p", "hint");
+  const subPend = el("p", "sug-sub");
+  const pend = el("div", "sug-lista");
+  const subRec = el("p", "sug-sub", "Recusadas");
+  const rec = el("div", "sug-lista");
+  dir.append(form, formAviso, subPend, pend, subRec, rec);
+  corpo.append(esq, dir);
+
+  sec.append(cab, banner, aviso, corpo);
+  refs = {
+    cartela,
+    riscos,
+    legenda,
+    nMarc,
+    nLin,
+    boxLin,
+    banner,
+    aviso,
+    form,
+    formAviso,
+    subPend,
+    pend,
+    subRec,
+    rec,
+  };
+  bingoLinhasAntes = null;
+  atualizarBingo();
+  return sec;
+}
+
+function atualizarBingo() {
+  if (!refs || !refs.cartela) return;
+  const r = refs;
+  const g = bingoGrade();
+  const admin = souAdmin;
+
+  r.aviso.hidden = bingoOk;
+  r.aviso.textContent =
+    "O BinGEx ainda não está ativo. Rode o bingo.sql no Supabase.";
+
+  // cartela
+  r.cartela.classList.toggle("admin", admin);
+  r.cartela.replaceChildren(
+    ...g.map((b, i) => {
+      if (i === BINGO_CENTRO) {
+        const c = el("div", "casa livre");
+        const im = el("img");
+        im.src = "img/icone-180.png";
+        im.alt = "Casa livre";
+        c.append(im, el("small", null, "LIVRE"));
+        return c;
+      }
+      if (!b) {
+        const c = el("div", "casa vazia");
+        c.append(el("span", null, "aguardando sugestão"));
+        return c;
+      }
+      const c = el(
+        admin ? "button" : "div",
+        "casa" + (b.marcada ? " marcada" : ""),
+      );
+      const autor = (perfis[b.autor] && perfis[b.autor].nick) || "alguém";
+      c.title = `Sugerido por ${autor}`;
+      c.append(el("span", null, b.texto));
+      if (admin) {
+        c.type = "button";
+        c.setAttribute("aria-pressed", String(!!b.marcada));
+        c.onclick = () => bingoAtualizarItem(b, { marcada: !b.marcada });
+        const tirar = el("span", "casa-tirar", "↩");
+        tirar.title = "Tirar da cartela (volta para as sugestões)";
+        tirar.setAttribute("role", "button");
+        tirar.onclick = (e) => {
+          e.stopPropagation();
+          bingoAtualizarItem(b, {
+            status: "pendente",
+            posicao: null,
+            marcada: false,
+          });
+        };
+        c.append(tirar);
+      }
+      return c;
+    }),
+  );
+
+  // riscos das linhas fechadas
+  const fechadas = bingoFechadas(g);
+  r.riscos.replaceChildren();
+  const cx = (i) => (i % 5) * 20 + 10;
+  const cy = (i) => Math.floor(i / 5) * 20 + 10;
+  const ext = (p, q) => p + (p - q) * 0.09;
+  for (const L of fechadas) {
+    const a = L[0];
+    const z = L[4];
+    for (const [cls, j] of [
+      ["r1", 0],
+      ["r2", 1.4],
+      ["r2", -1.2],
+    ]) {
+      const ln = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      ln.setAttribute("x1", ext(cx(a), cx(z)) + j);
+      ln.setAttribute("y1", ext(cy(a), cy(z)) - j * 0.6);
+      ln.setAttribute("x2", ext(cx(z), cx(a)) - j * 0.4);
+      ln.setAttribute("y2", ext(cy(z), cy(a)) + j);
+      ln.setAttribute("class", cls);
+      ln.setAttribute("vector-effect", "non-scaling-stroke");
+      r.riscos.append(ln);
+    }
+  }
+  const marcadas = g.filter(
+    (b, i) => i !== BINGO_CENTRO && b && b.marcada,
+  ).length;
+  r.nMarc.textContent = String(marcadas);
+  r.nLin.textContent = String(fechadas.length);
+  r.boxLin.classList.toggle("bingo-on", fechadas.length > 0);
+  if (bingoLinhasAntes !== null && fechadas.length > bingoLinhasAntes) {
+    r.banner.classList.remove("on");
+    void r.banner.offsetWidth;
+    r.banner.classList.add("on");
+    som("revelar");
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      soltarConfete();
+  }
+  if (fechadas.length === 0) r.banner.classList.remove("on");
+  bingoLinhasAntes = fechadas.length;
+  const ocupadas = g.filter((b, i) => i !== BINGO_CENTRO && b).length;
+  r.legenda.textContent = admin
+    ? `Admin: clique numa casa para marcar ou desmarcar o que aconteceu. ↩ tira da cartela. ${ocupadas}/24 casas preenchidas.`
+    : `Passe o mouse numa casa para ver quem sugeriu. ${ocupadas}/24 casas preenchidas.`;
+
+  // formulário
+  const aberta = votacaoAberta();
+  const podeSugerir = bingoOk && !!session && (aberta || admin);
+  r.form.hidden = !podeSugerir;
+  r.formAviso.textContent = !bingoOk
+    ? ""
+    : !session
+      ? "Entre com o Discord para sugerir."
+      : !aberta && !admin
+        ? "As sugestões fecharam junto com a votação."
+        : "";
+  r.formAviso.hidden = !r.formAviso.textContent;
+
+  // pendentes e recusadas
+  const pendentes = bingo.filter((b) => b.status === "pendente");
+  const recusadas = bingo.filter((b) => b.status === "recusada").reverse();
+  r.subPend.textContent = `Aguardando o admin (${pendentes.length})`;
+  r.pend.replaceChildren(
+    ...pendentes.map((b) => itemSugestao(b, admin, ocupadas)),
+  );
+  if (!pendentes.length)
+    r.pend.append(el("p", "hint", "Nenhuma sugestão esperando."));
+  r.subRec.hidden = !recusadas.length;
+  r.rec.replaceChildren(
+    ...recusadas.map((b) => itemSugestao(b, admin, ocupadas)),
+  );
+}
+
+function itemSugestao(b, admin, ocupadas) {
+  const rec = b.status === "recusada";
+  const it = el("div", "sug-item" + (rec ? " recusada" : ""));
+  const tx = el("div", "tx");
+  const autor = (perfis[b.autor] && perfis[b.autor].nick) || "alguém";
+  tx.append(el("b", null, b.texto), el("small", null, "sugerido por " + autor));
+  it.append(tx);
+  if (rec) it.append(el("span", "selo-rec", "Não entra"));
+  if (admin) {
+    const ac = el("div", "acoes");
+    const ok = el("button", "btn-ok", "✓");
+    ok.type = "button";
+    ok.title = "Aprovar (vai para a cartela)";
+    ok.setAttribute("aria-label", `Aprovar: ${b.texto}`);
+    ok.onclick = () => {
+      const livre = BINGO_CASAS.find((i) => !bingoGrade()[i]);
+      if (livre === undefined)
+        return toast("A cartela está cheia: tire uma casa com ↩ antes.", true);
+      bingoAtualizarItem(b, {
+        status: "aprovada",
+        posicao: livre,
+        marcada: false,
+      });
+    };
+    ac.append(ok);
+    if (!rec) {
+      const no = el("button", "btn-nao", "✕");
+      no.type = "button";
+      no.title = "Recusar (fica riscada)";
+      no.setAttribute("aria-label", `Recusar: ${b.texto}`);
+      no.onclick = () =>
+        bingoAtualizarItem(b, {
+          status: "recusada",
+          posicao: null,
+          marcada: false,
+        });
+      ac.append(no);
+    }
+    it.append(ac);
+  }
+  return it;
+}
+
+async function sugerirBingo(inp, botao) {
+  const texto = inp.value.trim().replace(/\s+/g, " ");
+  if (texto.length < 2) return toast("Escreva a sugestão.", true);
+  botao.disabled = true;
+  const { error } = await sb.from("bingo").insert({ texto });
+  botao.disabled = false;
+  if (error) {
+    toast(
+      /Limite/.test(error.message)
+        ? "Você já tem 10 sugestões esperando o admin."
+        : "Não deu para enviar. Tente de novo.",
+      true,
+    );
+    console.error(error);
+    return;
+  }
+  inp.value = "";
+  toast("Sugestão enviada para o admin.");
+  agendarRecarga();
+}
+
+async function bingoAtualizarItem(b, mudanca) {
+  const antes = { ...b };
+  Object.assign(b, mudanca);
+  atualizarBingo();
+  const { error } = await sb.from("bingo").update(mudanca).eq("id", b.id);
+  if (error) {
+    Object.assign(b, antes);
+    atualizarBingo();
+    toast("Não deu para salvar. Tente de novo.", true);
+    console.error(error);
+  }
+}
+
 // ---------------------------------------------------------------------
 //  Início
 // ---------------------------------------------------------------------
@@ -2183,6 +2537,11 @@ function desenharOnline(box, lista) {
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "vencedores" },
+      agendarRecarga,
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "bingo" },
       agendarRecarga,
     )
     .subscribe();
