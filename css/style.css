@@ -2639,6 +2639,60 @@ button.perigo {
   outline: 3px solid var(--gold);
   outline-offset: -3px;
 }
+.casa-olho {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #1d1a1422;
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.cartela.admin .casa:hover .casa-olho,
+.cartela.admin .casa:focus-visible .casa-olho {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cartela.admin .casa-olho {
+    opacity: 0.6;
+  }
+}
+.casa.oculta {
+  background: repeating-linear-gradient(
+    135deg,
+    #e9e2cf 0 8px,
+    #f7f3e8 8px 16px
+  );
+  color: #8a826e;
+}
+.casa.oculta .casa-olho {
+  opacity: 1;
+}
+.sug-item.oculta {
+  border-style: dashed;
+  border-color: #9b7bff66;
+}
+.selo-oculta {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #b9a6ff;
+}
+.btn-olho {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+  font-size: 15px;
+  background: #9b7bff1f;
+  border: 1px solid #9b7bff55 !important;
+}
 .ao-icone {
   width: 22px;
   height: 22px;

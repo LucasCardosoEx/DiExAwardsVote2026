@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206c";
+const VERSAO = "20261206d";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -1172,10 +1172,16 @@ async function carregar() {
   // BinGEx (bingo.sql). Se a tabela não existir ainda, a tela avisa.
   const bg = await sb
     .from("bingo")
-    .select("id,texto,autor,status,posicao,marcada,criado_em")
+    .select("id,texto,autor,status,posicao,marcada,oculta,criado_em")
     .order("criado_em", { ascending: true });
-  bingoOk = !bg.error;
-  bingo = bg.error ? [] : bg.data || [];
+  let bgDados = bg;
+  if (bg.error && /oculta/.test(bg.error.message || ""))
+    bgDados = await sb
+      .from("bingo")
+      .select("id,texto,autor,status,posicao,marcada,criado_em")
+      .order("criado_em", { ascending: true });
+  bingoOk = !bgDados.error;
+  bingo = bgDados.error ? [] : bgDados.data || [];
   controle = !c.error && c.data ? c.data : null;
   const antes = vencedores;
   vencedores = {};
@@ -2285,7 +2291,7 @@ function atualizarBingo() {
       ? (perfis[b.autor] && perfis[b.autor].nick) || "alguém"
       : "";
     const chave = b
-      ? [b.id, b.texto, b.marcada, autor, admin].join("|")
+      ? [b.id, b.texto, b.marcada, !!b.oculta, autor, admin].join("|")
       : "vazia";
     const atual = r.cartela.children[i];
     if (atual && atual.dataset.k === chave) return;
@@ -2338,7 +2344,7 @@ function atualizarBingo() {
   bingoLinhasAntes = fechadas.length;
   const ocupadas = g.filter((b) => b).length;
   r.legenda.textContent = admin
-    ? `Admin: clique numa casa para marcar ou desmarcar o que aconteceu. ↩ tira da cartela. ${ocupadas}/25 casas preenchidas.`
+    ? `Admin: clique numa casa para marcar ou desmarcar o que aconteceu. ↩ tira da cartela, 👁 oculta. ${ocupadas}/25 casas preenchidas.`
     : `Passe o mouse numa casa para ver quem sugeriu. ${ocupadas}/25 casas preenchidas.`;
 
   // formulário
@@ -2361,7 +2367,9 @@ function atualizarBingo() {
   r.subRec.hidden = !recusadas.length;
   const nick = (b) => (perfis[b.autor] && perfis[b.autor].nick) || "";
   const chaveLista = (l) =>
-    admin + "|" + l.map((b) => b.id + nick(b)).join(",");
+    admin +
+    "|" +
+    l.map((b) => b.id + nick(b) + (b.oculta ? "o" : "")).join(",");
   if (r.pend.dataset.k !== chaveLista(pendentes)) {
     r.pend.dataset.k = chaveLista(pendentes);
     r.pend.replaceChildren(
@@ -2386,7 +2394,7 @@ function casaBingo(b, autor, admin) {
   }
   const c = el(
     admin ? "button" : "div",
-    "casa" + (b.marcada ? " marcada" : ""),
+    "casa" + (b.marcada ? " marcada" : "") + (b.oculta ? " oculta" : ""),
   );
   c.title = `Sugerido por ${autor}`;
   c.append(el("span", null, b.texto));
@@ -2405,18 +2413,29 @@ function casaBingo(b, autor, admin) {
         marcada: false,
       });
     };
-    c.append(tirar);
+    const olho = el("span", "casa-olho", b.oculta ? "🙈" : "👁");
+    olho.title = b.oculta ? "Mostrar para todo mundo" : "Ocultar (só você vê)";
+    olho.setAttribute("role", "button");
+    olho.onclick = (e) => {
+      e.stopPropagation();
+      bingoAtualizarItem(b, { oculta: !b.oculta });
+    };
+    c.append(tirar, olho);
   }
   return c;
 }
 
 function itemSugestao(b, admin, ocupadas) {
   const rec = b.status === "recusada";
-  const it = el("div", "sug-item" + (rec ? " recusada" : ""));
+  const it = el(
+    "div",
+    "sug-item" + (rec ? " recusada" : "") + (b.oculta ? " oculta" : ""),
+  );
   const tx = el("div", "tx");
   const autor = (perfis[b.autor] && perfis[b.autor].nick) || "alguém";
   tx.append(el("b", null, b.texto), el("small", null, "sugerido por " + autor));
   it.append(tx);
+  if (b.oculta) it.append(el("span", "selo-oculta", "Oculta"));
   if (rec) it.append(el("span", "selo-rec", "Não entra"));
   if (admin) {
     const ac = el("div", "acoes");
@@ -2448,6 +2467,15 @@ function itemSugestao(b, admin, ocupadas) {
         });
       ac.append(no);
     }
+    const olho = el("button", "btn-olho", b.oculta ? "🙈" : "👁");
+    olho.type = "button";
+    olho.title = b.oculta ? "Mostrar para todo mundo" : "Ocultar (só você vê)";
+    olho.setAttribute(
+      "aria-label",
+      (b.oculta ? "Mostrar: " : "Ocultar: ") + b.texto,
+    );
+    olho.onclick = () => bingoAtualizarItem(b, { oculta: !b.oculta });
+    ac.append(olho);
     it.append(ac);
   }
   return it;

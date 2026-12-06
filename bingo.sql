@@ -5,7 +5,7 @@
 --   - qualquer pessoa logada sugere (até 10 pendentes por vez, 60 letras),
 --     só enquanto a votação estiver aberta
 --   - só o admin aprova, recusa, coloca na cartela e marca o que aconteceu
---   - todo mundo vê a cartela e as sugestões
+--   - todo mundo vê a cartela e as sugestões, menos as que o admin ocultar
 -- =====================================================================
 
 create table if not exists public.bingo (
@@ -15,11 +15,15 @@ create table if not exists public.bingo (
   status    text not null default 'pendente' check (status in ('pendente','aprovada','recusada')),
   posicao   int check (posicao between 0 and 24),
   marcada   boolean not null default false,
+  oculta    boolean not null default false,
   criado_em timestamptz not null default now(),
   -- cada casa da cartela só tem um item; só item aprovado ocupa casa
   constraint bingo_casa_unica unique (posicao),
   constraint bingo_aprovada_tem_casa check ((status = 'aprovada') = (posicao is not null))
 );
+
+-- Ocultar: só o admin vê e muda (ajusta quem já tinha a tabela)
+alter table public.bingo add column if not exists oculta boolean not null default false;
 
 -- Cartela com 25 casas (sem centro livre). Ajusta quem já tinha rodado a versão antiga.
 alter table public.bingo drop constraint if exists bingo_posicao_check;
@@ -39,6 +43,7 @@ begin
   new.status := 'pendente';
   new.posicao := null;
   new.marcada := false;
+  new.oculta := false;
   new.criado_em := now();
   if (select count(*) from public.bingo where autor = auth.uid() and status = 'pendente') >= 10 then
     raise exception 'Limite de 10 sugestões esperando o admin';
@@ -56,7 +61,8 @@ drop policy if exists "sugere no bingo"    on public.bingo;
 drop policy if exists "admin edita bingo"  on public.bingo;
 drop policy if exists "admin apaga bingo"  on public.bingo;
 
-create policy "bingo visivel"     on public.bingo for select using (true);
+-- o que estiver oculto só o admin enxerga (vale também pela API)
+create policy "bingo visivel"     on public.bingo for select using (not oculta or public.eh_admin());
 create policy "sugere no bingo"   on public.bingo for insert to authenticated
   with check (public.eh_admin() or (auth.uid() is not null and public.votacao_liberada()));
 create policy "admin edita bingo" on public.bingo for update to authenticated
