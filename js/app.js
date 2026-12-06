@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206l";
+const VERSAO = "20261206m";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -82,7 +82,7 @@ function linkTodas() {
   return a;
 }
 
-function toast(msg, alerta = false) {
+function toast(msg, alerta = false, duracao = 3500) {
   const t = $("#toast");
   if (!t) return;
   t.textContent = msg;
@@ -94,7 +94,7 @@ function toast(msg, alerta = false) {
     t.classList.add("alerta");
   }
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), 3500);
+  toast.timer = setTimeout(() => (t.hidden = true), duracao);
 }
 
 function aviso(msg, erro) {
@@ -951,9 +951,20 @@ async function votar(cat, nom) {
 //  Comemoração: confete + fanfarra + mensagem
 // ---------------------------------------------------------------------
 // Sons dos momentos marcantes (audio/<nome>.mp3), em volume baixo
-const VOLUME = 0.3;
+const VOLUME = 0.28; // volume geral (igual ao Amigo Oculto)
+// multiplicador por som, para todos soarem parecidos (o tambor um pouco mais alto)
+const AJUSTE = {
+  tambor: 1.3,
+  revelar: 1.92,
+  zerou: 1.3,
+  fase: 1.08,
+  desistiu: 0.57,
+  hl3: 0.55,
+  valve: 1.07,
+};
 const audios = {};
-function som(nome, volume = VOLUME) {
+function som(nome, mult = 1) {
+  const volume = Math.min(1, VOLUME * (AJUSTE[nome] || 1) * mult);
   try {
     let a = audios[nome];
     if (!a) {
@@ -2039,6 +2050,9 @@ function atualizarResultados() {
 //  "E O VENCEDOR É…": tambor, revelação com confete e acertou/errou
 // =====================================================================
 let anunciando = null;
+// tempos iguais aos da revelação do Amigo Oculto
+const ESPERA_REVELAR = 8400; // ms de suspense: acompanha o tambor.mp3 (~8,2 s)
+const ESPERA_RESULTADO = 2700; // depois do "revelar.mp3" (~2,6 s), mostra se acertou
 function anunciarVencedor(catId) {
   const c = CATS.find((x) => x.id === catId);
   const vId = vencedores[catId];
@@ -2046,25 +2060,26 @@ function anunciarVencedor(catId) {
   if (!n) return;
   clearTimeout(anunciando);
   som("tambor");
-  toast(`${c.nome}: e o vencedor é…`);
+  // o "e o vencedor é…" fica na tela durante todo o tambor
+  toast(`🥁 ${c.nome}: e o vencedor é…`, false, ESPERA_REVELAR + 500);
   anunciando = setTimeout(() => {
     som("revelar");
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
       soltarConfete();
-    toast(`🏆 ${n.titulo} venceu ${c.nome}!`);
+    toast(`🏆 ${n.titulo} venceu ${c.nome}!`, false, 4500);
     // quem votou nessa categoria descobre se acertou
     const meu = meuVoto(catId);
     if (!meu) return;
     anunciando = setTimeout(() => {
       if (meu === vId) {
         som("zerou");
-        toast("Você acertou essa! ✓");
+        toast("Você acertou essa! ✓", false, 5000);
       } else {
         som("desistiu");
-        toast(`Errou essa. Seu voto: ${nomeIndicado(c, meu)}`, true);
+        toast(`Errou essa. Seu voto: ${nomeIndicado(c, meu)}`, true, 5000);
       }
-    }, 2200);
-  }, 1800);
+    }, ESPERA_RESULTADO);
+  }, ESPERA_REVELAR);
 }
 
 // Som quando a votação fecha com a página aberta (pelo prazo ou pelo painel)
@@ -2099,7 +2114,7 @@ function cliqueNoTrofeu() {
 function chuvaDeMemes() {
   if (document.querySelector(".chuva-memes")) return;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  som("revelar", 0.2);
+  som("revelar", 0.35);
   const box = el("div", "chuva-memes");
   box.setAttribute("aria-hidden", "true");
   const total = innerWidth < 600 ? 14 : 26;
