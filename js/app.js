@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206e";
+const VERSAO = "20261206f";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -1182,6 +1182,13 @@ async function carregar() {
       .order("criado_em", { ascending: true });
   bingoOk = !bgDados.error;
   bingo = bgDados.error ? [] : bgDados.data || [];
+  // casas ocultas: só o número da casa (o texto continua escondido)
+  const oc = await sb.rpc("bingo_casas_ocultas");
+  bingoOcultas = new Set(
+    oc.error || !oc.data
+      ? []
+      : oc.data.map((x) => (typeof x === "object" ? Object.values(x)[0] : x)),
+  );
   controle = !c.error && c.data ? c.data : null;
   const antes = vencedores;
   vencedores = {};
@@ -1204,6 +1211,7 @@ async function carregar() {
 let jaCarregou = false;
 let bingo = [];
 let bingoOk = true;
+let bingoOcultas = new Set();
 
 async function verificarAdmin() {
   souAdmin = false;
@@ -2292,10 +2300,12 @@ function atualizarBingo() {
       : "";
     const chave = b
       ? [b.id, b.texto, b.marcada, !!b.oculta, autor, admin].join("|")
-      : "vazia";
+      : bingoOcultas.has(i)
+        ? "misterio"
+        : "vazia";
     const atual = r.cartela.children[i];
     if (atual && atual.dataset.k === chave) return;
-    const c = casaBingo(b, autor, admin);
+    const c = casaBingo(b, autor, admin, bingoOcultas.has(i));
     c.dataset.k = chave;
     if (atual) atual.replaceWith(c);
     else r.cartela.append(c);
@@ -2386,7 +2396,13 @@ function atualizarBingo() {
   }
 }
 
-function casaBingo(b, autor, admin) {
+function casaBingo(b, autor, admin, misterio) {
+  if (!b && misterio) {
+    const c = el("div", "casa misterio");
+    c.append(el("span", null, "?"));
+    c.title = "Surpresa: o admin escondeu esta casa";
+    return c;
+  }
   if (!b) {
     const c = el("div", "casa vazia");
     c.append(el("span", null, "aguardando sugestão"));
