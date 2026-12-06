@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206d";
+const VERSAO = "20261206e";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -2510,7 +2510,13 @@ async function bingoAtualizarItem(b, mudanca) {
   if (error) {
     Object.assign(b, antes);
     atualizarBingo();
-    toast("Não deu para salvar. Tente de novo.", true);
+    const falta = /oculta|schema cache|column/i.test(error.message || "");
+    toast(
+      falta
+        ? "Falta rodar o bingo.sql novo no Supabase para ocultar."
+        : "Não deu para salvar: " + (error.message || "tente de novo."),
+      true,
+    );
     console.error(error);
   }
 }

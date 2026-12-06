@@ -80,5 +80,8 @@ do $$ begin
   alter publication supabase_realtime add table public.bingo;
 exception when duplicate_object then null; end $$;
 
+-- avisa a API do Supabase que a tabela ganhou coluna nova
+notify pgrst, 'reload schema';
+
 -- Conferência: deve mostrar 4 regras
 select policyname, cmd from pg_policies where tablename = 'bingo' order by cmd;
