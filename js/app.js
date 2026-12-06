@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206j";
+const VERSAO = "20261206k";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -1901,6 +1901,9 @@ function viewResultados() {
       ),
     );
     sec.append(link(urlHome(), "botao", "Ir votar"));
+    const relBox = caixaRelatorios();
+    sec.append(relBox);
+    refs = { relBox };
     return sec;
   }
   const cab = el("header", "cat-cab");
@@ -1912,13 +1915,15 @@ function viewResultados() {
   cab.append(resumo);
   const ranking = el("div", "painel");
   const venc = el("div", "painel");
-  sec.append(cab, ranking, venc);
-  refs = { resumo, ranking, venc };
+  const relBox = caixaRelatorios();
+  sec.append(cab, relBox, ranking, venc);
+  refs = { resumo, ranking, venc, relBox };
   atualizarResultados();
   return sec;
 }
 
 function atualizarResultados() {
+  if (refs && refs.relBox) refs.relBox.atualizar();
   if (!refs || !refs.venc) return;
   const { resumo, ranking, venc } = refs;
   const dec = CATS.filter((c) => vencedores[c.id]);
@@ -2259,7 +2264,8 @@ function viewBingo() {
     aplicarModo();
   };
   aplicarModo();
-  esq.append(wrap, modo, legenda);
+  const relBingo = botoesBingo();
+  esq.append(wrap, modo, legenda, relBingo);
 
   const dir = el("div", "sug");
   dir.append(el("h2", null, "Sugestões"));
@@ -2292,6 +2298,7 @@ function viewBingo() {
     riscos,
     legenda,
     modo,
+    relBingo,
     nMarc,
     nLin,
     boxLin,
@@ -2389,6 +2396,7 @@ function atualizarBingo() {
   bingoLinhasAntes = fechadas.length;
   const ocupadas = g.filter((b) => b).length;
   if (r.modo) r.modo.hidden = !admin;
+  if (r.relBingo) r.relBingo.atualizar();
   r.legenda.textContent = admin
     ? `Admin: clique numa casa para marcar ou desmarcar o que aconteceu. ↩ tira da cartela, 👁 oculta, −1/+1 contam quantas vezes aconteceu. ${ocupadas}/25 casas preenchidas.`
     : `Passe o mouse numa casa para ver quem sugeriu. ${ocupadas}/25 casas preenchidas.`;

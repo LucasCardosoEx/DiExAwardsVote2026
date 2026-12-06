@@ -2901,3 +2901,33 @@ button.perigo {
     transform: none;
   }
 }
+
+/* ---------- Relatórios em imagem ---------- */
+.rel-box h2 {
+  margin-top: 0;
+}
+.rel-botoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+.rel-bingo {
+  margin-top: 14px;
+}
+.rel-botoes button.discord {
+  border-color: #5865f2;
+  color: #c9cdfb;
+}
+.rel-botoes button.discord:hover {
+  background: #5865f222;
+}
+.rel-botoes button.confirmar {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: #e8b44c1a;
+}
+.rel-regra {
+  margin: 10px 0 0;
+  font-size: 13px;
+}

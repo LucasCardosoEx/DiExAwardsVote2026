@@ -10,6 +10,13 @@
 --   • BinGEx: contador (+1) — junta cliques seguidos numa mensagem só
 --   • Votação encerrada, show começando e resumo final (pódio)
 --   • Zebra: vencedor em que ninguém do DiEx votou
+--   • Relatórios em imagem postados pelo site (com trava anti-spam)
+--
+--  Postagens de relatório:
+--    Pausar para todo mundo (menos você):  update diex_bot.ajustes set postagem_aberta = false;
+--    Liberar de novo:                       update diex_bot.ajustes set postagem_aberta = true;
+--    Bloquear uma pessoa:  insert into diex_bot.bloqueados (user_id) select id from public.perfis where nick = 'NICK';
+--    Desbloquear:          delete from diex_bot.bloqueados where user_id = (select id from public.perfis where nick = 'NICK');
 --
 --  Pode rodar de novo quantas vezes quiser (não apaga nada).
 --
@@ -47,10 +54,12 @@ create table if not exists diex_bot.ajustes (
   ligado        boolean not null default true
 );
 alter table diex_bot.ajustes add column if not exists evento_link text;
-insert into diex_bot.ajustes (id, site, evento_inicio, evento_link)
-values (1, 'https://lucascardosoex.github.io/DiExAwardsVote2026/', '2026-12-10T21:30:00-03:00', 'https://discord.gg/3CuZ8WCjx?event=1573434513621651496')
+alter table diex_bot.ajustes add column if not exists storage_url text;
+alter table diex_bot.ajustes add column if not exists postagem_aberta boolean not null default true;
+insert into diex_bot.ajustes (id, site, evento_inicio, evento_link, storage_url)
+values (1, 'https://lucascardosoex.github.io/DiExAwardsVote2026/', '2026-12-10T21:30:00-03:00', 'https://discord.gg/3CuZ8WCjx?event=1573434513621651496', 'https://cdytztyfuyrztnokltrt.supabase.co/storage/v1/object/public/diex-relatorios/')
 on conflict (id) do update set site = excluded.site, evento_inicio = excluded.evento_inicio,
-  evento_link = excluded.evento_link;
+  evento_link = excluded.evento_link, storage_url = excluded.storage_url;
 
 -- nomes bonitos das categorias e indicados (copiados do config.js)
 create table if not exists diex_bot.categorias (
@@ -263,6 +272,19 @@ create table if not exists diex_bot.contador_pendente (
   em      timestamptz not null default now()
 );
 
+-- relatórios postados pelo site (trava anti-spam) e quem não pode postar
+create table if not exists diex_bot.postagens (
+  id      bigint generated always as identity primary key,
+  user_id uuid not null,
+  tipo    text not null,
+  admin   boolean not null default false,
+  em      timestamptz not null default now()
+);
+create index if not exists postagens_user_em on diex_bot.postagens (user_id, em desc);
+create table if not exists diex_bot.bloqueados (
+  user_id uuid primary key
+);
+
 -- lembretes já enviados (para não repetir)
 create table if not exists diex_bot.enviados (
   chave text primary key,
@@ -275,6 +297,8 @@ alter table diex_bot.categorias enable row level security;
 alter table diex_bot.indicados  enable row level security;
 alter table diex_bot.enviados   enable row level security;
 alter table diex_bot.contador_pendente enable row level security;
+alter table diex_bot.postagens  enable row level security;
+alter table diex_bot.bloqueados enable row level security;
 
 -- ---------------------------------------------------------------------
 --  Envia uma mensagem pelo webhook
@@ -827,6 +851,151 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+--  Relatórios em imagem postados pelo site
+--  O site desenha a imagem, guarda na pasta pública "diex-relatorios"
+--  (cada pessoa só na própria pasta) e pede para o banco postar.
+--  O banco confere quem pode postar o quê e segura o spam:
+--    • qualquer participante: só os próprios votos, 1 vez a cada 10 min, até 3 por dia
+--    • todo mundo junto: no máximo 15 postagens por hora
+--    • admin: votos de todos e cartela do BinGEx (espera 20 s entre postagens)
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('diex-relatorios', 'diex-relatorios', true, 6291456, array['image/png'])
+on conflict (id) do update set public = true,
+  file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+-- pode guardar este arquivo? (só na própria pasta, nome no formato certo, até 30 arquivos)
+create or replace function public.diex_pode_enviar_relatorio(nome text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select auth.uid() is not null
+     and nome ~ ('^' || auth.uid()::text || '/(votos|geral|bingo)-[0-9]{10,16}\.png$')
+     and (nome ~ ('^' || auth.uid()::text || '/votos-') or public.eh_admin())
+     and (select count(*) from storage.objects
+           where bucket_id = 'diex-relatorios' and name like auth.uid()::text || '/%') < 30;
+$$;
+revoke all on function public.diex_pode_enviar_relatorio(text) from public, anon;
+grant execute on function public.diex_pode_enviar_relatorio(text) to authenticated;
+
+drop policy if exists "diex relatorio envia" on storage.objects;
+drop policy if exists "diex relatorio ve"    on storage.objects;
+drop policy if exists "diex relatorio apaga" on storage.objects;
+create policy "diex relatorio envia" on storage.objects for insert to authenticated
+  with check (bucket_id = 'diex-relatorios' and public.diex_pode_enviar_relatorio(name));
+-- a imagem abre pelo link público; listar a pasta, só a própria (ou o admin)
+create policy "diex relatorio ve" on storage.objects for select to authenticated
+  using (bucket_id = 'diex-relatorios'
+         and (name like auth.uid()::text || '/%' or public.eh_admin()));
+create policy "diex relatorio apaga" on storage.objects for delete to authenticated
+  using (bucket_id = 'diex-relatorios'
+         and (name like auth.uid()::text || '/%' or public.eh_admin()));
+
+create or replace function public.diex_postar_relatorio(p_tipo text, p_caminho text)
+returns text language plpgsql security definer set search_path = public, diex_bot as $$
+declare
+  uid    uuid := auth.uid();
+  adm    boolean := public.eh_admin();
+  aj     diex_bot.ajustes;
+  quem   text;
+  ultimo timestamptz;
+  hoje   int;
+  geral  int;
+  nv     int;
+  ac     int;
+  ndec    int;
+  marc   int;
+  titulo text;
+  texto  text;
+  cor    int;
+  url    text;
+begin
+  if uid is null then raise exception 'Entre com o Discord para postar.'; end if;
+  if p_tipo is null or p_tipo not in ('votos', 'geral', 'bingo') then
+    raise exception 'Tipo de relatório inválido.';
+  end if;
+  if p_tipo <> 'votos' and not adm then
+    raise exception 'Só o admin pode postar esse relatório.';
+  end if;
+  if p_caminho !~ ('^' || uid::text || '/' || p_tipo || '-[0-9]{10,16}\.png$')
+     or not exists (select 1 from storage.objects
+                     where bucket_id = 'diex-relatorios' and name = p_caminho) then
+    raise exception 'Imagem não encontrada. Tente de novo.';
+  end if;
+
+  select * into aj from diex_bot.ajustes where id = 1;
+  if aj is null or not aj.ligado then raise exception 'Os avisos do Discord estão desligados.'; end if;
+  if not exists (select 1 from vault.decrypted_secrets where name = 'diex_discord_webhook') then
+    raise exception 'O Discord ainda não foi configurado.';
+  end if;
+
+  -- trava anti-spam
+  if adm then
+    if exists (select 1 from diex_bot.postagens
+                where user_id = uid and em > now() - interval '20 seconds') then
+      raise exception 'Espere alguns segundos para postar de novo.';
+    end if;
+  else
+    if not aj.postagem_aberta then raise exception 'O admin pausou as postagens no Discord.'; end if;
+    if exists (select 1 from diex_bot.bloqueados where user_id = uid) then
+      raise exception 'Você não pode postar no Discord.';
+    end if;
+    if not exists (select 1 from public.votos where user_id = uid) then
+      raise exception 'Vote em pelo menos uma categoria antes de postar.';
+    end if;
+    select max(em), count(*) filter (where em > now() - interval '24 hours')
+      into ultimo, hoje from diex_bot.postagens where user_id = uid;
+    if ultimo > now() - interval '10 minutes' then
+      raise exception 'Espere % min para postar de novo.',
+        greatest(1, ceil(extract(epoch from (ultimo + interval '10 minutes' - now())) / 60));
+    end if;
+    if hoje >= 3 then raise exception 'Você já postou 3 vezes hoje. Amanhã libera de novo.'; end if;
+    select count(*) into geral from diex_bot.postagens
+     where not admin and em > now() - interval '1 hour';
+    if geral >= 15 then raise exception 'Muita gente postando agora. Tente daqui a pouco.'; end if;
+  end if;
+
+  insert into diex_bot.postagens (user_id, tipo, admin) values (uid, p_tipo, adm);
+  select nick into quem from public.perfis where id = uid;
+  url := aj.storage_url || p_caminho;
+
+  if p_tipo = 'votos' then
+    -- os números da mensagem vêm do banco (não da imagem)
+    select count(*) into nv from public.votos where user_id = uid;
+    select count(*) into ndec from public.vencedores;
+    select count(*) into ac from public.votos v
+      join public.vencedores w on w.categoria = v.categoria and w.indicado = v.indicado
+     where v.user_id = uid;
+    titulo := '🗳️ Os votos de ' || coalesce(quem, 'alguém');
+    texto := format('%s de %s categorias votadas', nv, (select count(*) from diex_bot.categorias))
+          || case when ndec > 0 then format(' · %s de %s acertos', ac, ndec) else '' end;
+    cor := 5793266;
+  elsif p_tipo = 'geral' then
+    select count(distinct user_id) into nv from public.votos;
+    select count(*) into ndec from public.vencedores;
+    titulo := '📊 Os votos de todo mundo';
+    texto := format('%s participantes', nv)
+          || case when ndec > 0 then format(' · %s de %s categorias anunciadas', ndec,
+                                    (select count(*) from diex_bot.categorias)) else '' end;
+    cor := 15250508;
+  else
+    select count(*) into marc from public.bingo where status = 'aprovada' and marcada;
+    titulo := '🎯 Cartela do BinGEx';
+    texto := format('%s de 25 casas já aconteceram', marc);
+    cor := 16732043;
+  end if;
+
+  perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+    'title', titulo,
+    'url', aj.site || case p_tipo when 'bingo' then 'bingo' else 'resultados' end,
+    'color', cor,
+    'description', texto,
+    'image', jsonb_build_object('url', url),
+    'footer', jsonb_build_object('text', 'postado por ' || coalesce(quem, '?') || ' pelo site')))));
+  return 'Postado no Discord! 📣';
+end $$;
+revoke all on function public.diex_postar_relatorio(text, text) from public, anon;
+grant execute on function public.diex_postar_relatorio(text, text) to authenticated;
+
+-- ---------------------------------------------------------------------
 --  Mensagem de teste
 -- ---------------------------------------------------------------------
 create or replace function diex_bot.testar() returns text
@@ -868,4 +1037,5 @@ select
   (select count(*) from diex_bot.categorias) as categorias,
   (select count(*) from diex_bot.indicados)  as indicados,
   (select count(*) from vault.secrets where name = 'diex_discord_webhook') as webhook_configurado,
-  (select count(*) from cron.job where jobname like 'diex-%') as agendamentos;
+  (select count(*) from cron.job where jobname like 'diex-%') as agendamentos,
+  (select count(*) from storage.buckets where id = 'diex-relatorios' and public) as pasta_relatorios;
