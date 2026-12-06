@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206i";
+const VERSAO = "20261206j";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -2703,8 +2703,16 @@ async function conferirAtualizacao() {
     const r = await fetch(`versao.json?t=${Date.now()}`, { cache: "no-store" });
     if (!r.ok) return;
     const { versao } = await r.json();
-    if (!versao || versao === VERSAO) return;
-    versaoNova = String(versao).replace(/[^0-9a-z]/gi, "");
+    const nova = String(versao || "").replace(/[^0-9a-z]/gi, "");
+    // só conta como nova se for MAIOR que a desta página (nunca volta versão)
+    if (!nova || nova <= VERSAO) return;
+    // trava anti-loop: se já recarregou para esta versão e continua velha, não insiste
+    let tentou = "";
+    try {
+      tentou = sessionStorage.getItem("diex-recarregou") || "";
+    } catch {}
+    if (tentou === nova) return;
+    versaoNova = nova;
     if (document.hidden) return atualizarAgora();
     mostrarAvisoVersao();
   } catch {
@@ -2712,6 +2720,9 @@ async function conferirAtualizacao() {
   }
 }
 function atualizarAgora() {
+  try {
+    sessionStorage.setItem("diex-recarregou", versaoNova);
+  } catch {}
   // o ?v= novo faz o navegador buscar a página nova, sem usar a guardada
   location.replace(`${location.pathname}?v=${versaoNova}${location.hash}`);
 }
