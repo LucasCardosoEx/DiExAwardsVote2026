@@ -255,6 +255,12 @@ create table if not exists diex_bot.enviados (
   em    timestamptz not null default now()
 );
 
+-- RLS ligado e sem regras: ninguém de fora lê nada (as funções do bot rodam como dono)
+alter table diex_bot.ajustes    enable row level security;
+alter table diex_bot.categorias enable row level security;
+alter table diex_bot.indicados  enable row level security;
+alter table diex_bot.enviados   enable row level security;
+
 -- ---------------------------------------------------------------------
 --  Envia uma mensagem pelo webhook
 -- ---------------------------------------------------------------------
