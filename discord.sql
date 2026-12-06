@@ -333,6 +333,22 @@ begin
   );
 end $$;
 
+-- foto e nick do Discord da pessoa no topo do aviso, quando a mensagem é sobre
+-- uma pessoa só (igual ao Amigo Oculto). Só aceita foto do servidor do Discord.
+create or replace function diex_bot.com_autor(msg jsonb, p uuid) returns jsonb
+language plpgsql stable security definer set search_path = public, diex_bot as $$
+declare
+  quem text;
+  foto text;
+begin
+  if msg is null or p is null then return msg; end if;
+  select nick, avatar into quem, foto from public.perfis where id = p;
+  if quem is null then return msg; end if;
+  return jsonb_set(msg, '{embeds,0,author}', jsonb_strip_nulls(jsonb_build_object(
+    'name', left(quem, 100),
+    'icon_url', case when foto like 'https://cdn.discordapp.com/%' then foto end)));
+end $$;
+
 -- ---------------------------------------------------------------------
 --  Mensagem de vencedor
 -- ---------------------------------------------------------------------
@@ -520,6 +536,7 @@ declare
   l       record;
   itens   text;
   nlinhas int;
+  casa_nova boolean := false;
 begin
   select * into aj from diex_bot.ajustes where id = 1;
   select * into b from public.bingo where id = item_id;
@@ -531,6 +548,7 @@ begin
   -- casa marcada (uma vez por casa)
   insert into diex_bot.enviados (chave) values ('bingo-casa-' || b.id) on conflict do nothing;
   if found then
+    casa_nova := true;
     embeds := embeds || jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
       'title', '🎯 BinGEx: aconteceu!',
       'url', aj.site || 'bingo',
@@ -581,6 +599,10 @@ begin
     jsonb_build_object('text', format('BinGEx DiEx · %s de 25 casas · %s %s fechada%s',
       marc, nlinhas, case when nlinhas = 1 then 'linha' else 'linhas' end,
       case when nlinhas = 1 then '' else 's' end)));
+  -- casa marcada é sobre uma pessoa (quem sugeriu): mostra o perfil dela
+  if casa_nova and not b.oculta then
+    return diex_bot.com_autor(jsonb_build_object('embeds', embeds), b.autor);
+  end if;
   return jsonb_build_object('embeds', embeds);
 end $$;
 
@@ -636,6 +658,8 @@ declare
   p  record;
   b  record;
   linhas jsonb := '[]'::jsonb;
+  so_um uuid;      -- quem sugeriu, quando é uma casa só (e não oculta)
+  n int := 0;
 begin
   select * into aj from diex_bot.ajustes where id = 1;
   for p in delete from diex_bot.contador_pendente where em <= now() - espera returning * loop
@@ -645,13 +669,16 @@ begin
     linhas := linhas || to_jsonb(format('%s **%s** %s (×%s)',
       '🔁', case when b.oculta then '❓ Casa surpresa' else b.texto end,
       case when b.contador = 1 then 'aconteceu!' else 'aconteceu de novo!' end, b.contador));
+    n := n + 1;
+    so_um := case when b.oculta then null else b.autor end;
   end loop;
   if jsonb_array_length(linhas) = 0 then return; end if;
-  perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+  perform diex_bot.enviar(diex_bot.com_autor(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
     'title', '🔢 BinGEx: contador',
     'url', aj.site || 'bingo',
     'color', 16732043,
-    'description', left((select string_agg(x, E'\n') from jsonb_array_elements_text(linhas) x), 3500)))));
+    'description', left((select string_agg(x, E'\n') from jsonb_array_elements_text(linhas) x), 3500)))),
+    case when n = 1 then so_um end));
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -983,13 +1010,15 @@ begin
     cor := 16732043;
   end if;
 
-  perform diex_bot.enviar(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
+  perform diex_bot.enviar(diex_bot.com_autor(jsonb_build_object('embeds', jsonb_build_array(jsonb_build_object(
     'title', titulo,
     'url', aj.site || case p_tipo when 'bingo' then 'bingo' else 'resultados' end,
     'color', cor,
     'description', texto,
     'image', jsonb_build_object('url', url),
-    'footer', jsonb_build_object('text', 'postado por ' || coalesce(quem, '?') || ' pelo site')))));
+    'footer', jsonb_build_object('text', 'postado por ' || coalesce(quem, '?') || ' pelo site')))),
+    -- os votos de uma pessoa: perfil dela no topo
+    case when p_tipo = 'votos' then uid end));
   return 'Postado no Discord! 📣';
 end $$;
 revoke all on function public.diex_postar_relatorio(text, text) from public, anon;
