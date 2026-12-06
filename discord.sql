@@ -860,7 +860,7 @@ end $$;
 --    • admin: votos de todos e cartela do BinGEx (espera 20 s entre postagens)
 -- ---------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('diex-relatorios', 'diex-relatorios', true, 6291456, array['image/png'])
+values ('diex-relatorios', 'diex-relatorios', true, 6291456, array['image/png', 'image/jpeg'])
 on conflict (id) do update set public = true,
   file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
@@ -868,7 +868,7 @@ on conflict (id) do update set public = true,
 create or replace function public.diex_pode_enviar_relatorio(nome text) returns boolean
 language sql stable security definer set search_path = public as $$
   select auth.uid() is not null
-     and nome ~ ('^' || auth.uid()::text || '/(votos|geral|bingo)-[0-9]{10,16}\.png$')
+     and nome ~ ('^' || auth.uid()::text || '/(votos|geral|bingo)-[0-9]{10,16}\.(png|jpg)$')
      and (nome ~ ('^' || auth.uid()::text || '/votos-') or public.eh_admin())
      and (select count(*) from storage.objects
            where bucket_id = 'diex-relatorios' and name like auth.uid()::text || '/%') < 30;
@@ -915,7 +915,7 @@ begin
   if p_tipo <> 'votos' and not adm then
     raise exception 'Só o admin pode postar esse relatório.';
   end if;
-  if p_caminho !~ ('^' || uid::text || '/' || p_tipo || '-[0-9]{10,16}\.png$')
+  if p_caminho !~ ('^' || uid::text || '/' || p_tipo || '-[0-9]{10,16}\.(png|jpg)$')
      or not exists (select 1 from storage.objects
                      where bucket_id = 'diex-relatorios' and name = p_caminho) then
     raise exception 'Imagem não encontrada. Tente de novo.';
@@ -994,6 +994,13 @@ begin
 end $$;
 revoke all on function public.diex_postar_relatorio(text, text) from public, anon;
 grant execute on function public.diex_postar_relatorio(text, text) to authenticated;
+
+-- arrumação: funções de gatilho não precisam ser chamadas pela API do site
+do $$ begin
+  revoke execute on function public.preencher_perfil_do_discord() from public, anon, authenticated;
+  revoke execute on function public.online_carimbo() from public, anon, authenticated;
+  revoke execute on function public.bingo_nova_sugestao() from public, anon, authenticated;
+exception when undefined_function or undefined_object then null; end $$;
 
 -- ---------------------------------------------------------------------
 --  Mensagem de teste

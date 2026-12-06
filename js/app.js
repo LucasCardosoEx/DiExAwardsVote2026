@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206k";
+const VERSAO = "20261206l";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -143,9 +143,17 @@ function prazo() {
 function ligada() {
   return controle ? !!controle.votacao_aberta : !!CFG.votacaoAberta;
 }
+// Relógio: usa a hora do servidor (o relógio do celular/PC pode estar adiantado
+// ou atrasado e fechar/abrir a votação na tela na hora errada)
+let relogioOffset = 0;
+const agora = () => Date.now() + relogioOffset;
+function acertarRelogio(resposta) {
+  const d = Date.parse((resposta && resposta.headers.get("date")) || "");
+  if (!isNaN(d)) relogioOffset = d - Date.now();
+}
 function votacaoAberta() {
   const p = prazo();
-  return ligada() && (!p || Date.now() < p.getTime());
+  return ligada() && (!p || agora() < p.getTime());
 }
 function textoPrazo(data = prazo()) {
   const PRAZO = data;
@@ -509,14 +517,14 @@ function faixaEvento() {
     cont.dataset.ok = "1";
     cont.replaceChildren();
     if (!inicio) return;
-    const falta = inicio.getTime() - Date.now();
+    const falta = inicio.getTime() - agora();
     if (falta <= 0) {
       const fim = inicio.getTime() + 4 * 3600e3;
       cont.append(
         el(
           "span",
           "ct-ao-vivo",
-          Date.now() < fim ? "● Ao vivo agora" : "O evento já aconteceu",
+          agora() < fim ? "● Ao vivo agora" : "O evento já aconteceu",
         ),
       );
       return;
@@ -779,8 +787,13 @@ function agendarFechamento() {
   clearTimeout(timerPrazo);
   const p = prazo();
   if (p && votacaoAberta()) {
-    const falta = p.getTime() - Date.now();
-    if (falta < 2 ** 31 - 1) timerPrazo = setTimeout(render, falta + 1000);
+    const falta = p.getTime() - agora();
+    // ao bater o prazo, recarrega os dados (vencedores passam a aparecer)
+    if (falta < 2 ** 31 - 1)
+      timerPrazo = setTimeout(() => {
+        render();
+        agendarRecarga();
+      }, falta + 1000);
   }
 }
 
@@ -918,8 +931,15 @@ async function votar(cat, nom) {
   if (error) {
     votos[id] = antes;
     render();
-    toast("Seu voto não foi salvo. Tente de novo.");
+    const fechou = /row-level security|policy/i.test(error.message || "");
+    toast(
+      fechou
+        ? "A votação já encerrou. Seu voto não foi salvo."
+        : "Seu voto não foi salvo. Tente de novo.",
+      true,
+    );
     console.error(error);
+    if (fechou) agendarRecarga();
     return;
   }
 
@@ -1139,7 +1159,25 @@ async function salvarPerfil() {
   if (error) console.error(error);
 }
 
+let carregando = false;
+let carregarDeNovo = false;
 async function carregar() {
+  if (carregando) {
+    carregarDeNovo = true;
+    return;
+  }
+  carregando = true;
+  try {
+    await carregarAgora();
+  } finally {
+    carregando = false;
+    if (carregarDeNovo) {
+      carregarDeNovo = false;
+      carregar();
+    }
+  }
+}
+async function carregarAgora() {
   const [p, v] = await Promise.all([
     sb.from("perfis").select("id,nick,avatar"),
     sb.from("votos").select("user_id,categoria,indicado"),
@@ -1365,7 +1403,7 @@ function doCampoData(v) {
 function renderControle(box) {
   box.replaceChildren();
   const p = prazo();
-  const passou = p && Date.now() >= p.getTime();
+  const passou = p && agora() >= p.getTime();
   const aberta = votacaoAberta();
 
   const esq = el("div", "ctrl-status");
@@ -2709,6 +2747,7 @@ async function conferirAtualizacao() {
   if (versaoNova) return;
   try {
     const r = await fetch(`versao.json?t=${Date.now()}`, { cache: "no-store" });
+    acertarRelogio(r);
     if (!r.ok) return;
     const { versao } = await r.json();
     const nova = String(versao || "").replace(/[^0-9a-z]/gi, "");

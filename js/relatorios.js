@@ -115,11 +115,16 @@ function relHoje() {
     timeZone: "America/Sao_Paulo",
   });
 }
+// celular (principalmente iPhone) não desenha canvas com mais de ~16 milhões
+// de pixels: se passar, a imagem sai proporcionalmente menor
+const REL_MAX_PIXELS = 16e6;
 function relCanvas(w, h) {
   const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
+  const esc = Math.min(1, Math.sqrt(REL_MAX_PIXELS / (w * h)));
+  c.width = Math.floor(w * esc);
+  c.height = Math.floor(h * esc);
   const ctx = c.getContext("2d");
+  ctx.scale(esc, esc);
   // fundo escuro com um brilho dourado no topo
   ctx.fillStyle = REL_FUNDO;
   ctx.fillRect(0, 0, w, h);
@@ -130,10 +135,14 @@ function relCanvas(w, h) {
   ctx.fillRect(0, 0, w, h);
   return { c, ctx };
 }
-function relBlob(c) {
+function relBlob(c, tipo = "image/png") {
   return new Promise((ok, erro) => {
     try {
-      c.toBlob((b) => (b ? ok(b) : erro(new Error("sem imagem"))), "image/png");
+      c.toBlob(
+        (b) => (b ? ok(b) : erro(new Error("sem imagem"))),
+        tipo,
+        tipo === "image/jpeg" ? 0.9 : undefined,
+      );
     } catch (e) {
       erro(e); // canvas "sujo" (foto do Discord sem permissão)
     }
@@ -389,7 +398,8 @@ async function relVotos(soId, comFoto) {
     await relCartao(ctx, x, y, lista[i], comFoto);
   }
   relRodape(ctx, W, H, REL_LEGENDA_VOTOS);
-  return relBlob(c);
+  ctx.getImageData(0, 0, 1, 1); // erro aqui = foto do Discord sem permissão
+  return c;
 }
 
 // ---------- BinGEx ----------
@@ -566,7 +576,7 @@ async function relBingo() {
     ["×N", "#e8b44c", "vezes que aconteceu"],
     ["?", "#b48a2c", "casa surpresa"],
   ]);
-  return relBlob(c);
+  return c;
 }
 
 // ---------- baixar e postar ----------
@@ -595,7 +605,7 @@ async function relBaixar(tipo, botao) {
   botao.disabled = true;
   botao.textContent = "Gerando…";
   try {
-    const blob = await relGerar(tipo);
+    const blob = await relBlob(await relGerar(tipo));
     const url = URL.createObjectURL(blob);
     const a = el("a");
     a.href = url;
@@ -643,10 +653,11 @@ async function relPostar(tipo, botao) {
   botao.disabled = true;
   botao.textContent = "Postando…";
   try {
-    const blob = await relGerar(tipo);
-    const caminho = `${meuId()}/${tipo}-${Date.now()}.png`;
+    // para o Discord vai em JPEG: bem mais leve que PNG (o de todos passa de 5 MB)
+    const blob = await relBlob(await relGerar(tipo), "image/jpeg");
+    const caminho = `${meuId()}/${tipo}-${Date.now()}.jpg`;
     const up = await sb.storage.from(REL_BUCKET).upload(caminho, blob, {
-      contentType: "image/png",
+      contentType: "image/jpeg",
       cacheControl: "31536000",
       upsert: false,
     });
