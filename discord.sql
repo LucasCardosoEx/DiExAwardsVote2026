@@ -6,6 +6,7 @@
 --     (quem acertou, mais votado no DiEx e placar de acertos)
 --   • Lembrete todo dia ao meio-dia: dias que faltam e quem ainda não votou em tudo
 --   • Aviso de "última hora" 1h antes da votação fechar
+--   • BinGEx: cada casa marcada, cada linha fechada e cartela completa
 --
 --  Pode rodar de novo quantas vezes quiser (não apaga nada).
 --
@@ -388,6 +389,116 @@ drop trigger if exists diex_avisa_discord on public.vencedores;
 create trigger diex_avisa_discord
   after insert or update of indicado on public.vencedores
   for each row execute function diex_bot.ao_definir_vencedor();
+
+-- ---------------------------------------------------------------------
+--  BinGEx: casa marcada e linha fechada
+-- ---------------------------------------------------------------------
+create or replace function diex_bot.bingo_linhas()
+returns table (idx int, nome text, casas int[])
+language sql immutable as $$
+  select r, 'Linha ' || (r + 1), array[r*5, r*5+1, r*5+2, r*5+3, r*5+4] from generate_series(0, 4) r
+  union all
+  select 5 + c, 'Coluna ' || (c + 1), array[c, c+5, c+10, c+15, c+20] from generate_series(0, 4) c
+  union all select 10, 'Diagonal ↘', array[0, 6, 12, 18, 24]
+  union all select 11, 'Diagonal ↙', array[4, 8, 12, 16, 20];
+$$;
+
+create or replace function diex_bot.msg_bingo(item_id bigint) returns jsonb
+language plpgsql security definer set search_path = public, diex_bot as $$
+declare
+  aj      diex_bot.ajustes;
+  b       record;
+  autor   text;
+  marc    int;
+  embeds  jsonb := '[]'::jsonb;
+  l       record;
+  itens   text;
+  nlinhas int;
+begin
+  select * into aj from diex_bot.ajustes where id = 1;
+  select * into b from public.bingo where id = item_id;
+  if b is null or not b.marcada or b.status <> 'aprovada' then return null; end if;
+
+  select nick into autor from public.perfis where id = b.autor;
+  select count(*) into marc from public.bingo where status = 'aprovada' and marcada;
+
+  -- casa marcada (uma vez por casa)
+  insert into diex_bot.enviados (chave) values ('bingo-casa-' || b.id) on conflict do nothing;
+  if found then
+    embeds := embeds || jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+      'title', '🎯 BinGEx: aconteceu!',
+      'url', aj.site || 'bingo',
+      'color', 16732043,
+      'description', case when b.oculta then '**❓ Casa surpresa**'
+                          else '**' || b.texto || '**' end
+        || case when autor is not null and not b.oculta then E'\nsugerido por ' || autor else '' end
+        || format(E'\n\n%s de 25 casas já aconteceram.', marc))));
+  end if;
+
+  -- linhas que esta casa acabou de fechar (uma vez por linha)
+  for l in
+    select x.idx, x.nome, x.casas from diex_bot.bingo_linhas() x
+     where b.posicao = any (x.casas)
+       and (select count(*) from public.bingo
+             where status = 'aprovada' and marcada and posicao = any (x.casas)) = 5
+     order by x.idx
+  loop
+    insert into diex_bot.enviados (chave) values ('bingo-linha-' || l.idx) on conflict do nothing;
+    continue when not found;
+    select string_agg(case when g.oculta then '❓' else g.texto end, ' · ' order by array_position(l.casas, g.posicao))
+      into itens from public.bingo g
+     where g.status = 'aprovada' and g.posicao = any (l.casas);
+    embeds := embeds || jsonb_build_array(jsonb_build_object(
+      'title', '🎉 BINGO! ' || l.nome || ' fechada!',
+      'url', aj.site || 'bingo',
+      'color', 15250508,
+      'description', left(itens, 3500)));
+  end loop;
+
+  -- cartela completa
+  if marc = 25 then
+    insert into diex_bot.enviados (chave) values ('bingo-cartela') on conflict do nothing;
+    if found then
+      embeds := embeds || jsonb_build_array(jsonb_build_object(
+        'title', '🏆 CARTELA COMPLETA! Aconteceu tudo!',
+        'url', aj.site || 'bingo',
+        'color', 15250508,
+        'description', 'As 25 casas do BinGEx aconteceram.'));
+    end if;
+  end if;
+
+  if jsonb_array_length(embeds) = 0 then return null; end if;
+  select count(*) into nlinhas from diex_bot.bingo_linhas() x
+   where (select count(*) from public.bingo
+           where status = 'aprovada' and marcada and posicao = any (x.casas)) = 5;
+  embeds := jsonb_set(embeds, array[(jsonb_array_length(embeds) - 1)::text, 'footer'],
+    jsonb_build_object('text', format('BinGEx DiEx · %s de 25 casas · %s %s fechada%s',
+      marc, nlinhas, case when nlinhas = 1 then 'linha' else 'linhas' end,
+      case when nlinhas = 1 then '' else 's' end)));
+  return jsonb_build_object('embeds', embeds);
+end $$;
+
+create or replace function diex_bot.ao_marcar_bingo() returns trigger
+language plpgsql security definer set search_path = public, diex_bot as $$
+begin
+  if new.marcada and not old.marcada then
+    begin
+      perform diex_bot.enviar(diex_bot.msg_bingo(new.id));
+    exception when others then
+      raise warning 'Discord: %', sqlerrm;
+    end;
+  end if;
+  return null;
+end $$;
+
+do $$ begin
+  if to_regclass('public.bingo') is not null then
+    drop trigger if exists diex_avisa_discord on public.bingo;
+    create trigger diex_avisa_discord
+      after update of marcada on public.bingo
+      for each row execute function diex_bot.ao_marcar_bingo();
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------
 --  Lembrete diário (meio-dia)
