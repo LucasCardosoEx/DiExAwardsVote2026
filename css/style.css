@@ -2688,6 +2688,11 @@ button.perigo {
   border-style: dashed;
   border-color: #9b7bff66;
 }
+.sug-item.misterio .tx b {
+  font-style: italic;
+  text-decoration: none;
+  color: var(--muted, #8b8f9a);
+}
 .selo-oculta {
   font-size: 11px;
   font-weight: 700;

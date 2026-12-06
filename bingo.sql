@@ -80,15 +80,18 @@ do $$ begin
   alter publication supabase_realtime add table public.bingo;
 exception when duplicate_object then null; end $$;
 
--- quem não é admin vê só QUAIS casas estão ocultas (aparece "?"), nunca o texto
-create or replace function public.bingo_casas_ocultas()
-returns setof int language sql stable security definer set search_path = public as $$
-  select posicao from public.bingo
-  where oculta and status = 'aprovada' and posicao is not null
-  order by posicao;
+-- quem não é admin vê só ONDE estão os itens ocultos (casa "?" e "Ocultado pelo admin"),
+-- nunca o texto nem quem sugeriu
+drop function if exists public.bingo_casas_ocultas();
+create or replace function public.bingo_ocultas()
+returns table (id bigint, status text, posicao int, criado_em timestamptz)
+language sql stable security definer set search_path = public as $$
+  select b.id, b.status, b.posicao, b.criado_em from public.bingo b
+  where b.oculta and b.status in ('aprovada', 'recusada')
+  order by b.criado_em;
 $$;
-revoke all on function public.bingo_casas_ocultas() from public;
-grant execute on function public.bingo_casas_ocultas() to anon, authenticated;
+revoke all on function public.bingo_ocultas() from public;
+grant execute on function public.bingo_ocultas() to anon, authenticated;
 
 -- avisa a API do Supabase que a tabela ganhou coluna nova
 notify pgrst, 'reload schema';

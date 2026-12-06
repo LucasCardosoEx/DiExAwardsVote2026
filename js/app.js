@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206f";
+const VERSAO = "20261206g";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -1183,12 +1183,15 @@ async function carregar() {
   bingoOk = !bgDados.error;
   bingo = bgDados.error ? [] : bgDados.data || [];
   // casas ocultas: só o número da casa (o texto continua escondido)
-  const oc = await sb.rpc("bingo_casas_ocultas");
+  // itens ocultos: só o lugar deles (casa "?" e "Ocultado pelo admin"), sem o texto
+  const oc = await sb.rpc("bingo_ocultas");
+  const ocultos = oc.error || !oc.data ? [] : oc.data;
   bingoOcultas = new Set(
-    oc.error || !oc.data
-      ? []
-      : oc.data.map((x) => (typeof x === "object" ? Object.values(x)[0] : x)),
+    ocultos.filter((o) => o.status === "aprovada").map((o) => o.posicao),
   );
+  bingoRecOcultas = ocultos
+    .filter((o) => o.status === "recusada")
+    .map((o) => ({ ...o, misterio: true }));
   controle = !c.error && c.data ? c.data : null;
   const antes = vencedores;
   vencedores = {};
@@ -1212,6 +1215,7 @@ let jaCarregou = false;
 let bingo = [];
 let bingoOk = true;
 let bingoOcultas = new Set();
+let bingoRecOcultas = [];
 
 async function verificarAdmin() {
   souAdmin = false;
@@ -2372,14 +2376,21 @@ function atualizarBingo() {
 
   // pendentes e recusadas
   const pendentes = bingo.filter((b) => b.status === "pendente");
-  const recusadas = bingo.filter((b) => b.status === "recusada").reverse();
+  const recusadas = bingo
+    .filter((b) => b.status === "recusada")
+    .concat(admin ? [] : bingoRecOcultas)
+    .sort((a, b) => (a.criado_em < b.criado_em ? 1 : -1));
   r.subPend.textContent = `Aguardando o admin (${pendentes.length})`;
   r.subRec.hidden = !recusadas.length;
   const nick = (b) => (perfis[b.autor] && perfis[b.autor].nick) || "";
   const chaveLista = (l) =>
     admin +
     "|" +
-    l.map((b) => b.id + nick(b) + (b.oculta ? "o" : "")).join(",");
+    l
+      .map(
+        (b) => b.id + nick(b) + (b.oculta ? "o" : "") + (b.misterio ? "?" : ""),
+      )
+      .join(",");
   if (r.pend.dataset.k !== chaveLista(pendentes)) {
     r.pend.dataset.k = chaveLista(pendentes);
     r.pend.replaceChildren(
@@ -2442,6 +2453,13 @@ function casaBingo(b, autor, admin, misterio) {
 }
 
 function itemSugestao(b, admin, ocupadas) {
+  if (b.misterio) {
+    const it = el("div", "sug-item recusada misterio");
+    const tx = el("div", "tx");
+    tx.append(el("b", null, "Ocultado pelo admin"));
+    it.append(tx, el("span", "selo-rec", "Não entra"));
+    return it;
+  }
   const rec = b.status === "recusada";
   const it = el(
     "div",
