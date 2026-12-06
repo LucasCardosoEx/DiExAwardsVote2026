@@ -2650,6 +2650,115 @@ button.perigo {
   outline: 3px solid var(--gold);
   outline-offset: -3px;
 }
+.casa-menos,
+.casa-mais {
+  position: absolute;
+  bottom: 3px;
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: #1d1a14d9;
+  color: #f7f1e1;
+  font:
+    700 11px/1 Inter,
+    system-ui,
+    sans-serif;
+  opacity: 0;
+  transition: opacity 0.15s;
+  z-index: 2;
+}
+.casa-menos {
+  left: 4px;
+}
+.casa-mais {
+  right: 4px;
+  background: #b8862a;
+  color: #fff;
+}
+/* computador: aparecem ao passar o mouse */
+@media (hover: hover) {
+  .cartela.admin .casa:hover .casa-menos,
+  .cartela.admin .casa:hover .casa-mais {
+    opacity: 0.9;
+  }
+  .cartela.admin .casa .casa-menos:hover,
+  .cartela.admin .casa .casa-mais:hover {
+    opacity: 1;
+  }
+}
+/* botão "Contadores": deixa −1/+1 sempre à mostra (celular) */
+.cartela.modo-contador .casa .casa-menos,
+.cartela.modo-contador .casa .casa-mais {
+  opacity: 1;
+}
+.cartela.modo-contador .casa-tirar,
+.cartela.modo-contador .casa-olho {
+  display: none;
+}
+.cartela.modo-contador .casa.marcada::after {
+  bottom: 24px;
+}
+/* sem modo contador, no celular os botões nem recebem toque */
+.cartela:not(.modo-contador) .casa-menos,
+.cartela:not(.modo-contador) .casa-mais {
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .cartela.admin .casa:hover .casa-menos,
+  .cartela.admin .casa:hover .casa-mais {
+    pointer-events: auto;
+  }
+}
+@media (max-width: 600px) {
+  .cartela .casa-menos,
+  .cartela .casa-mais {
+    min-width: 22px;
+    height: 20px;
+    padding: 0 3px;
+    font-size: 10px;
+  }
+  .cartela.modo-contador .casa > span:first-child {
+    margin-bottom: 16px;
+  }
+  /* no celular o ×N vai para cima (os cantos de cima ficam livres no modo contador) */
+  .cartela.modo-contador .casa-cont {
+    top: 4px;
+    bottom: auto;
+  }
+}
+.btn-modo {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.btn-modo[aria-pressed="true"] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.casa-cont {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e8b44c;
+  color: #1d1a14;
+  font:
+    800 11px/1.2 Inter,
+    system-ui,
+    sans-serif;
+  z-index: 2;
+}
+.casa-cont.zero {
+  background: #1d1a1414;
+  color: #1d1a1480;
+}
+.casa:has(.casa-cont) > span:first-child {
+  margin-bottom: 14px;
+}
 .casa-olho {
   position: absolute;
   top: 3px;

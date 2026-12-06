@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206g";
+const VERSAO = "20261206i";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -1172,10 +1172,11 @@ async function carregar() {
   // BinGEx (bingo.sql). Se a tabela não existir ainda, a tela avisa.
   const bg = await sb
     .from("bingo")
-    .select("id,texto,autor,status,posicao,marcada,oculta,criado_em")
+    .select("id,texto,autor,status,posicao,marcada,oculta,contador,criado_em")
     .order("criado_em", { ascending: true });
   let bgDados = bg;
-  if (bg.error && /oculta/.test(bg.error.message || ""))
+  // se o bingo.sql novo ainda não rodou (coluna nova faltando), carrega o básico
+  if (bg.error && /oculta|contador|column/i.test(bg.error.message || ""))
     bgDados = await sb
       .from("bingo")
       .select("id,texto,autor,status,posicao,marcada,criado_em")
@@ -2237,7 +2238,28 @@ function viewBingo() {
   riscos.setAttribute("aria-hidden", "true");
   wrap.append(cartela, riscos);
   const legenda = el("p", "cartela-legenda");
-  esq.append(wrap, legenda);
+  // admin: liga/desliga os botões −1/+1 em todas as casas (útil no celular)
+  const modo = el("button", "ghost btn-modo", "🔢 Contadores");
+  modo.type = "button";
+  modo.hidden = true;
+  let modoLigado = false;
+  try {
+    modoLigado = localStorage.getItem("diex-bingo-contador") === "1";
+  } catch {}
+  const aplicarModo = () => {
+    cartela.classList.toggle("modo-contador", modoLigado);
+    modo.setAttribute("aria-pressed", String(modoLigado));
+    modo.textContent = modoLigado ? "✓ Contadores ligados" : "🔢 Contadores";
+  };
+  modo.onclick = () => {
+    modoLigado = !modoLigado;
+    try {
+      localStorage.setItem("diex-bingo-contador", modoLigado ? "1" : "0");
+    } catch {}
+    aplicarModo();
+  };
+  aplicarModo();
+  esq.append(wrap, modo, legenda);
 
   const dir = el("div", "sug");
   dir.append(el("h2", null, "Sugestões"));
@@ -2269,6 +2291,7 @@ function viewBingo() {
     cartela,
     riscos,
     legenda,
+    modo,
     nMarc,
     nLin,
     boxLin,
@@ -2303,7 +2326,15 @@ function atualizarBingo() {
       ? (perfis[b.autor] && perfis[b.autor].nick) || "alguém"
       : "";
     const chave = b
-      ? [b.id, b.texto, b.marcada, !!b.oculta, autor, admin].join("|")
+      ? [
+          b.id,
+          b.texto,
+          b.marcada,
+          !!b.oculta,
+          b.contador || 0,
+          autor,
+          admin,
+        ].join("|")
       : bingoOcultas.has(i)
         ? "misterio"
         : "vazia";
@@ -2357,8 +2388,9 @@ function atualizarBingo() {
   if (fechadas.length === 0) r.banner.classList.remove("on");
   bingoLinhasAntes = fechadas.length;
   const ocupadas = g.filter((b) => b).length;
+  if (r.modo) r.modo.hidden = !admin;
   r.legenda.textContent = admin
-    ? `Admin: clique numa casa para marcar ou desmarcar o que aconteceu. ↩ tira da cartela, 👁 oculta. ${ocupadas}/25 casas preenchidas.`
+    ? `Admin: clique numa casa para marcar ou desmarcar o que aconteceu. ↩ tira da cartela, 👁 oculta, −1/+1 contam quantas vezes aconteceu. ${ocupadas}/25 casas preenchidas.`
     : `Passe o mouse numa casa para ver quem sugeriu. ${ocupadas}/25 casas preenchidas.`;
 
   // formulário
@@ -2428,7 +2460,11 @@ function casaBingo(b, autor, admin, misterio) {
   if (admin) {
     c.type = "button";
     c.setAttribute("aria-pressed", String(!!b.marcada));
-    c.onclick = () => bingoAtualizarItem(b, { marcada: !b.marcada });
+    c.onclick = () => {
+      // no modo contador, tocar na casa não marca (evita marcar sem querer)
+      if (c.closest(".modo-contador")) return;
+      bingoAtualizarItem(b, { marcada: !b.marcada });
+    };
     const tirar = el("span", "casa-tirar", "↩");
     tirar.title = "Tirar da cartela (volta para as sugestões)";
     tirar.setAttribute("role", "button");
@@ -2448,6 +2484,30 @@ function casaBingo(b, autor, admin, misterio) {
       bingoAtualizarItem(b, { oculta: !b.oculta });
     };
     c.append(tirar, olho);
+    // contador: -1 no canto inferior esquerdo, +1 no direito
+    const conta = (delta) => (e) => {
+      e.stopPropagation();
+      const novo = Math.max(0, (b.contador || 0) + delta);
+      if (novo !== (b.contador || 0)) bingoAtualizarItem(b, { contador: novo });
+    };
+    const menos = el("span", "casa-menos", "−1");
+    menos.title = "Contador −1";
+    menos.setAttribute("role", "button");
+    menos.onclick = conta(-1);
+    const mais = el("span", "casa-mais", "+1");
+    mais.title = "Contador +1";
+    mais.setAttribute("role", "button");
+    mais.onclick = conta(1);
+    c.append(menos, mais);
+  }
+  if (b.contador > 0) {
+    const n = el(
+      "span",
+      "casa-cont" + (b.contador > 0 ? "" : " zero"),
+      "×" + (b.contador || 0),
+    );
+    n.title = `Aconteceu ${b.contador || 0} ${b.contador === 1 ? "vez" : "vezes"}`;
+    c.append(n);
   }
   return c;
 }
@@ -2544,10 +2604,12 @@ async function bingoAtualizarItem(b, mudanca) {
   if (error) {
     Object.assign(b, antes);
     atualizarBingo();
-    const falta = /oculta|schema cache|column/i.test(error.message || "");
+    const falta = /oculta|contador|schema cache|column/i.test(
+      error.message || "",
+    );
     toast(
       falta
-        ? "Falta rodar o bingo.sql novo no Supabase para ocultar."
+        ? "Falta rodar o bingo.sql novo no Supabase."
         : "Não deu para salvar: " + (error.message || "tente de novo."),
       true,
     );

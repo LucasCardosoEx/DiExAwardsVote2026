@@ -16,6 +16,7 @@ create table if not exists public.bingo (
   posicao   int check (posicao between 0 and 24),
   marcada   boolean not null default false,
   oculta    boolean not null default false,
+  contador  int not null default 0,
   criado_em timestamptz not null default now(),
   -- cada casa da cartela só tem um item; só item aprovado ocupa casa
   constraint bingo_casa_unica unique (posicao),
@@ -24,6 +25,10 @@ create table if not exists public.bingo (
 
 -- Ocultar: só o admin vê e muda (ajusta quem já tinha a tabela)
 alter table public.bingo add column if not exists oculta boolean not null default false;
+-- Contador de vezes que o acontecimento rolou (só o admin muda)
+alter table public.bingo add column if not exists contador int not null default 0;
+alter table public.bingo drop constraint if exists bingo_contador_check;
+alter table public.bingo add constraint bingo_contador_check check (contador between 0 and 999);
 
 -- Cartela com 25 casas (sem centro livre). Ajusta quem já tinha rodado a versão antiga.
 alter table public.bingo drop constraint if exists bingo_posicao_check;
@@ -44,6 +49,7 @@ begin
   new.posicao := null;
   new.marcada := false;
   new.oculta := false;
+  new.contador := 0;
   new.criado_em := now();
   if (select count(*) from public.bingo where autor = auth.uid() and status = 'pendente') >= 10 then
     raise exception 'Limite de 10 sugestões esperando o admin';
