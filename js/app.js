@@ -5,7 +5,7 @@
 "use strict";
 
 // Versão deste código. Precisa ser igual ao versao.json e aos ?v= do index.html/404.html.
-const VERSAO = "20261206m";
+const VERSAO = "20261208a";
 
 const CFG = window.DIEX_CONFIG;
 
@@ -310,7 +310,7 @@ function renderConta() {
   quem.append(avatar(p), el("b", null, p.nick));
   const sair = el("button", "ghost", "Sair");
   sair.type = "button";
-  sair.onclick = () => sb.auth.signOut();
+  sair.onclick = () => sairDaConta(sair);
   box.append(quem);
   box.append(linkResultados());
   if (souAdmin)
@@ -1266,6 +1266,36 @@ let bingo = [];
 let bingoOk = true;
 let bingoOcultas = new Set();
 let bingoRecOcultas = [];
+
+// Sair: encerra a sessão e recarrega a página do zero, para não sobrar nada
+// da conta anterior na tela (painel do admin, lista de online, botões, timers)
+let saindo = false;
+async function sairDaConta(botao) {
+  if (saindo) return;
+  saindo = true;
+  if (botao) {
+    botao.disabled = true;
+    botao.textContent = "Saindo…";
+  }
+  clearTimeout(timerOnline);
+  try {
+    const { error } = await sb.auth.signOut();
+    // sem internet ou sessão já vencida: ao menos apaga a sessão deste navegador
+    if (error) await sb.auth.signOut({ scope: "local" });
+  } catch {
+    try {
+      await sb.auth.signOut({ scope: "local" });
+    } catch {}
+  }
+  recarregarDepoisDeSair();
+}
+function recarregarDepoisDeSair() {
+  // o Admin não faz sentido deslogado: volta para a página inicial
+  const destino = location.pathname.endsWith("/admin")
+    ? urlHome()
+    : location.href;
+  location.replace(destino);
+}
 
 async function verificarAdmin() {
   souAdmin = false;
@@ -2711,7 +2741,15 @@ async function bingoAtualizarItem(b, mudanca) {
   verificarAdmin();
   avisarOnline();
 
-  sb.auth.onAuthStateChange(async (_evento, s) => {
+  sb.auth.onAuthStateChange(async (evento, s) => {
+    // saiu (por aqui, por outra aba ou porque a sessão venceu): recarrega limpo
+    if (evento === "SIGNED_OUT" && session) {
+      session = null;
+      saindo = true;
+      clearTimeout(timerOnline);
+      setTimeout(recarregarDepoisDeSair, 0);
+      return;
+    }
     const mudou = (s && s.user.id) !== meuId();
     session = s;
     if (s && mudou) await salvarPerfil();
