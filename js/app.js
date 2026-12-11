@@ -951,6 +951,7 @@ async function votar(cat, nom) {
 //  Comemoração: confete + fanfarra + mensagem
 // ---------------------------------------------------------------------
 // Sons dos momentos marcantes (audio/<nome>.mp3), em volume baixo
+const SEM_SOM = true; // true = site sem nenhum som
 const VOLUME = 0.28; // volume geral (igual ao Amigo Oculto)
 // multiplicador por som, para todos soarem parecidos (o tambor um pouco mais alto)
 const AJUSTE = {
@@ -964,6 +965,7 @@ const AJUSTE = {
 };
 const audios = {};
 function som(nome, mult = 1) {
+  if (SEM_SOM) return null; // sons desligados
   const volume = Math.min(1, VOLUME * (AJUSTE[nome] || 1) * mult);
   try {
     let a = audios[nome];
@@ -995,6 +997,7 @@ function prepararSom() {
 }
 
 function tocarSom() {
+  if (SEM_SOM) return;
   if (!somComemoracao) prepararSom();
   if (!somComemoracao) return tocarFanfarra();
   somComemoracao.currentTime = 0;
